@@ -175,10 +175,9 @@ class GlassMaterial {
   updateLiveCards() {
     for (const surface of this.surfaces) surface.classList.remove('is-live-blur');
     if (!this.liveActive) return;
-    // Keep live-blur class pinned across smooth morph frames so CSS never flashes to CPU canvas fallback.
-    this.geometry.forEach((geom, index) => {
-      const surface = this.surfaces[geom.surfaceIndex ?? index];
-      if (surface && (this.liveCards[index] || this.morphing)) {
+    // Keep live-blur class pinned across smooth morph/resize frames so CSS never flashes to CPU canvas fallback.
+    this.surfaces.forEach((surface, index) => {
+      if (!surface.hidden && (this.liveCards[index] || index === 0)) {
         surface.classList.add('is-live-blur');
       }
     });

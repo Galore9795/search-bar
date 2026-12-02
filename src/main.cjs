@@ -108,11 +108,10 @@ function layout(surfaces, liveCount = 0) {
   if (!cornerResizing) {
     const box = bounds(windowHeight);
     const current = win.getBounds();
-    // Never fight native Mutter window position while visible unless dimensions actually changed.
     const needResize = current.width !== box.width || current.height !== box.height;
     const needMove = !win.isVisible() && (current.x !== box.x || current.y !== box.y);
     if (needResize || needMove) {
-      win.setBounds(win.isVisible() ? { x: current.x, y: current.y, width: box.width, height: box.height } : box);
+      setWindowBoundsSafe(win.isVisible() ? { x: current.x, y: current.y, width: box.width, height: box.height } : box);
     }
   }
   const box = win.getBounds();
@@ -153,22 +152,23 @@ function applyInputShape() {
   shapeTimer = setTimeout(() => {
     if (win.isDestroyed() || leaving) return;
     const window = win.getNativeWindowHandle().readUInt32LE();
-    nativeSend({ action: 'no_shadow', window });
     nativeSend({ action: 'shape', window, rects: inputShape });
   }, 24);
-}
-
-function disableWindowShadow() {
-  if (!win || win.isDestroyed()) return;
-  nativeSend({ action: 'no_shadow', window: win.getNativeWindowHandle().readUInt32LE() });
 }
 
 function pinAllWorkspaces() {
   if (!win || win.isDestroyed() || !win.isVisible()) return;
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  const window = win.getNativeWindowHandle().readUInt32LE();
-  nativeSend({ action: 'no_shadow', window });
-  nativeSend({ action: 'sticky', window });
+  nativeSend({ action: 'sticky', window: win.getNativeWindowHandle().readUInt32LE() });
+}
+
+function setWindowBoundsSafe(nextBox) {
+  if (!win || win.isDestroyed()) return;
+  const cur = win.getBounds();
+  const resizing = cur.width !== nextBox.width || cur.height !== nextBox.height;
+  if (resizing) win.setResizable(true);
+  win.setBounds(nextBox);
+  if (resizing) win.setResizable(false);
 }
 
 function schedulePinWorkspaces() {
@@ -329,19 +329,42 @@ function startNativeWindow() {
   child.stdin.on('error', () => {});
   readline.createInterface({ input: child.stdout }).on('line', line => {
     const reply = JSON.parse(line);
+    if (reply.type === 'drag_done') {
+      if (win && !win.isDestroyed() && win.isVisible() && !leaving) {
+        const scale = displayScale || 1;
+        const dipX = Math.round(reply.x / scale);
+        const dipY = Math.round(reply.y / scale);
+        customPosition = { x: dipX, y: dipY };
+        const [curX, curY] = win.getPosition();
+        if (curX !== dipX || curY !== dipY) win.setPosition(dipX, dipY);
+        const display = screen.getDisplayNearestPoint({ x: dipX + 200, y: dipY + 80 });
+        if (display) {
+          area = display.workArea;
+          displayScale = display.scaleFactor || 1;
+        }
+        if (!liveBlurCards.length) {
+          backdropStaticCount = 0;
+          scheduleLiveBackdrop(20, true);
+        }
+      }
+      return;
+    }
     if (reply.type === 'live_blur') {
       liveBlurInFlight = false;
+      if (liveBlurRequested && win && !win.isDestroyed() && win.isVisible() && !leaving) {
+        liveBlurSupported = reply.supported === true;
+        if (reply.active === true) {
+          setLiveBlurCards(currentLiveCards);
+        } else if (!liveBlurQueued && reply.id === liveBlurGeneration) {
+          setLiveBlurCards([]);
+          scheduleLiveBackdrop(60, true);
+        }
+      }
       if (liveBlurQueued) {
         const next = liveBlurQueued;
         liveBlurQueued = null;
         flushLiveBlur(next);
-        return;
       }
-      if (reply.id !== liveBlurGeneration || !liveBlurRequested || !win ||
-          win.isDestroyed() || !win.isVisible() || leaving) return;
-      liveBlurSupported = reply.supported === true;
-      setLiveBlurCards(reply.active === true ? currentLiveCards : []);
-      if (!liveBlurCards.length) scheduleLiveBackdrop(60, true);
       return;
     }
     if (reply.type === 'backdrop') {
@@ -441,7 +464,6 @@ async function show() {
     win.webContents.send('summon', maxHeight, sample);
     reveal = true;
   }
-  disableWindowShadow();
   win.show();
   if (!win.isFocused()) win.focus();
   if (reveal) win.webContents.send('reveal');
@@ -533,11 +555,10 @@ async function start() {
   const primary = screen.getPrimaryDisplay();
   area = primary.workArea;
   displayScale = primary.scaleFactor || 1;
-  // type: 'utility' + skipTaskbar enables native Mutter _NET_WM_ACTION_MOVE (60/120Hz compositor dragging)
-  // while staying hidden from Ubuntu Dock / Alt-Tab and floating above all workspaces.
+  // type: 'toolbar' bypasses rounded-window-corners@fxgn & Mutter rectangular drop shadows cleanly.
   win = new BrowserWindow({
     ...bounds(compactHeight), show: false, title: 'Prism', frame: false, transparent: true, backgroundColor: '#00000000',
-    type: 'utility', skipTaskbar: true, alwaysOnTop: true, resizable: false, fullscreenable: false, hasShadow: false,
+    type: 'toolbar', alwaysOnTop: true, resizable: false, fullscreenable: false, hasShadow: false,
     icon: path.join(__dirname, 'prism.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
@@ -547,7 +568,6 @@ async function start() {
     const position = bounds(compactHeight);
     const [x, y] = win.getPosition();
     if (x !== position.x || y !== position.y) win.setPosition(position.x, position.y);
-    disableWindowShadow();
     applyInputShape();
     schedulePinWorkspaces();
   });
@@ -599,11 +619,17 @@ async function start() {
     if (validSender(event)) return handle(...args);
   });
 
-  // Hand off dragging directly to GNOME Mutter via _NET_WM_MOVERESIZE for native 60/120Hz fluidity.
+  // Direct 240Hz X11 XMoveWindow drag loop inside window.py (works cleanly on type: 'toolbar' with zero shadow).
   ipcMain.on('drag-start', event => {
     if (!validSender(event) || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
     const window = win.getNativeWindowHandle().readUInt32LE();
-    nativeSend({ action: 'start_move', window });
+    const scale = displayScale || 1;
+    const primary = currentLiveCards[0] || { x: 36, y: topPad, width: 392, height: 320 };
+    const minX = Math.round((area.x + 8 - primary.x) * scale);
+    const maxX = Math.round((area.x + area.width - 8 - (primary.x + primary.width)) * scale);
+    const minY = Math.round((area.y + 8 - primary.y) * scale);
+    const maxY = Math.round((area.y + area.height - 8 - (primary.y + primary.height)) * scale);
+    nativeSend({ action: 'start_move', window, minX, maxX: Math.max(minX, maxX), minY, maxY: Math.max(minY, maxY) });
   });
 
   // Lightweight live blur geometry stream during morph/corner-resize animations (zero XShape churn, backpressure-coalesced).
@@ -628,11 +654,14 @@ async function start() {
     const maxWinW = Math.max(current.width, Math.min(area.x + area.width - current.x + 28, Math.round(area.width * 0.92)));
     const maxWinH = Math.max(current.height, Math.min(area.y + area.height - current.y + 36, Math.round(area.height * 0.94)));
     if (maxWinW !== current.width || maxWinH !== current.height) {
-      win.setBounds({ x: current.x, y: current.y, width: maxWinW, height: maxWinH });
+      setWindowBoundsSafe({ x: current.x, y: current.y, width: maxWinW, height: maxWinH });
+      // Immediately resync GNOME live GPU blur with the expanded winWidth/winHeight so aspect ratio stays 1:1.
+      syncLiveBlur(true);
     }
+    const actual = win.getBounds();
     return {
-      maxCardWidth: Math.max(340, maxWinW - 72),
-      maxCardHeight: Math.max(260, maxWinH - topPad - bottomPad),
+      maxCardWidth: Math.max(340, actual.width - 72),
+      maxCardHeight: Math.max(260, actual.height - topPad - bottomPad),
     };
   });
 
@@ -652,8 +681,8 @@ async function start() {
     const nextX = current.x + shiftX;
     customWindowSize = { width: nextWinW, height: nextWinH };
     customPosition = { x: nextX, y: current.y };
-    win.setBounds({ x: nextX, y: current.y, width: nextWinW, height: nextWinH });
-    disableWindowShadow();
+    setWindowBoundsSafe({ x: nextX, y: current.y, width: nextWinW, height: nextWinH });
+    syncLiveBlur(true);
     if (!liveBlurCards.length) {
       backdropStaticCount = 0;
       scheduleLiveBackdrop(30, true);

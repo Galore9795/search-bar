@@ -1154,6 +1154,19 @@ dragRegion.addEventListener('pointerdown', event => {
   api.dragStart();
 });
 
+// Proximity reveal for the bottom-right iPadOS curved white arc resize handle
+card.addEventListener('pointermove', event => {
+  if (state.stage !== 'card' || cornerResize) return;
+  const rect = card.getBoundingClientRect();
+  const dx = rect.right - event.clientX;
+  const dy = rect.bottom - event.clientY;
+  const near = dx >= -6 && dy >= -6 && Math.hypot(Math.max(0, dx), Math.max(0, dy)) <= 56;
+  card.classList.toggle('near-resize', near);
+});
+card.addEventListener('pointerleave', () => {
+  if (!cornerResize) card.classList.remove('near-resize');
+});
+
 // Stage 3 bottom-right corner only free-resize gesture (runs at full monitor Hz with live GPU blur sync)
 resizeGrip.addEventListener('pointerdown', event => {
   if (event.button !== 0 || state.stage !== 'card') return;
@@ -1215,7 +1228,7 @@ const finishCornerResize = async () => {
   if (cornerRaf) { cancelAnimationFrame(cornerRaf); cornerRaf = 0; }
   const finalW = card.offsetWidth;
   const finalH = card.offsetHeight;
-  card.classList.remove('is-corner-resizing');
+  card.classList.remove('is-corner-resizing', 'near-resize');
   state.customSize = { width: finalW, height: finalH };
   await api.cornerResizeEnd({ width: finalW, height: finalH, leftOffset });
   panel.style.alignItems = '';

@@ -67,8 +67,12 @@
         </form>
       </div>
 
-      <!-- Stage 3: Bottom-right corner only free-resize grip -->
-      <div class="resize-grip" id="resize-grip" role="separator" aria-label="拖拽右下角缩放窗口" title="拖拽右下角缩放窗口" hidden></div>
+      <!-- Stage 3: Bottom-right corner only iPadOS-style proximity white arc resize grip -->
+      <div class="resize-grip" id="resize-grip" role="separator" aria-label="拖拽右下角缩放窗口" hidden>
+        <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M 27 11 A 16 16 0 0 1 11 27" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+        </svg>
+      </div>
     </section>
 
     <!-- Stage 1: Detached translucent action chip below the compact pill (like "Show Results") -->

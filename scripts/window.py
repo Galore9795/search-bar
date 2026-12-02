@@ -1,10 +1,11 @@
-"""Talk to XWayland for input geometry without clipping the rendered edges."""
+"""Talk to XWayland for input geometry, native 240Hz drag, and GNOME live blur."""
 import ctypes
 import ctypes.util
 import hashlib
 import json
 import subprocess
 import sys
+import time
 
 from gi.repository import Gio, GLib
 
@@ -44,12 +45,13 @@ xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctype
 xlib.XSendEvent.restype = ctypes.c_int
 xlib.XFlush.argtypes = [ctypes.c_void_p]
 xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
-xlib.XChangeProperty.argtypes = [
-    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
-    ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int,
+xlib.XMoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int]
+xlib.XMoveWindow.restype = ctypes.c_int
+xlib.XTranslateCoordinates.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
 ]
-xlib.XChangeProperty.restype = ctypes.c_int
-xlib.XUngrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+xlib.XTranslateCoordinates.restype = ctypes.c_int
 xlib.XQueryPointer.argtypes = [
     ctypes.c_void_p, ctypes.c_ulong,
     ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
@@ -136,58 +138,72 @@ def click_region(window, values):
     xlib.XFlush(display)
 
 
-def no_shadow(window):
+def drag_window(window, min_x, max_x, min_y, max_y):
+    """High-frequency (240Hz) direct X11 XMoveWindow drag loop for toolbar windows (zero IPC lag, zero WM shadow)."""
     if not display:
-        return
-    # Tell Mutter this frameless ARGB utility window draws its own shadow (1px on the 44px transparent bottom margin).
-    atom = xlib.XInternAtom(display, b'_GTK_FRAME_EXTENTS', 0)
-    cardinal = xlib.XInternAtom(display, b'CARDINAL', 0)
-    extents = (ctypes.c_long * 4)(0, 0, 0, 1)
-    prop_mode_replace = 0
-    xlib.XChangeProperty(display, int(window), atom, cardinal, 32, prop_mode_replace, ctypes.byref(extents), 4)
-    xlib.XFlush(display)
-
-
-def start_move(window):
-    if not display:
-        return
+        return None
     root = xlib.XDefaultRootWindow(display)
+    win = int(window)
     root_ret = ctypes.c_ulong()
     child_ret = ctypes.c_ulong()
-    rx = ctypes.c_int()
-    ry = ctypes.c_int()
-    wx = ctypes.c_int()
-    wy = ctypes.c_int()
-    mask_ret = ctypes.c_uint()
-    xlib.XQueryPointer(
+    rx0 = ctypes.c_int()
+    ry0 = ctypes.c_int()
+    wx_tmp = ctypes.c_int()
+    wy_tmp = ctypes.c_int()
+    mask = ctypes.c_uint()
+    if not xlib.XQueryPointer(
         display, root,
         ctypes.byref(root_ret), ctypes.byref(child_ret),
-        ctypes.byref(rx), ctypes.byref(ry),
-        ctypes.byref(wx), ctypes.byref(wy),
-        ctypes.byref(mask_ret),
-    )
-    xlib.XUngrabPointer(display, 0)
-    event = XEvent()
-    event.xclient.type = 33
-    event.xclient.send_event = 1
-    event.xclient.display = display
-    event.xclient.window = int(window)
-    event.xclient.message_type = xlib.XInternAtom(display, b'_NET_WM_MOVERESIZE', 0)
-    event.xclient.format = 32
-    event.xclient.data.l[0] = rx.value
-    event.xclient.data.l[1] = ry.value
-    event.xclient.data.l[2] = 8  # _NET_WM_MOVERESIZE_MOVE
-    event.xclient.data.l[3] = 1  # Button1
-    event.xclient.data.l[4] = 2  # Source: application / pager
-    mask = (1 << 19) | (1 << 20)
-    xlib.XSendEvent(display, root, 0, mask, ctypes.byref(event))
-    xlib.XFlush(display)
+        ctypes.byref(rx0), ctypes.byref(ry0),
+        ctypes.byref(wx_tmp), ctypes.byref(wy_tmp),
+        ctypes.byref(mask),
+    ):
+        return None
+    # Button1Mask = 1 << 8 = 256
+    if not (mask.value & 256):
+        return None
+    orig_x = ctypes.c_int()
+    orig_y = ctypes.c_int()
+    child_dummy = ctypes.c_ulong()
+    if not xlib.XTranslateCoordinates(display, win, root, 0, 0, ctypes.byref(orig_x), ctypes.byref(orig_y), ctypes.byref(child_dummy)):
+        return None
+
+    start_rx, start_ry = rx0.value, ry0.value
+    base_x, base_y = orig_x.value, orig_y.value
+    last_x, last_y = base_x, base_y
+    rx = ctypes.c_int()
+    ry = ctypes.c_int()
+    deadline = time.monotonic() + 30.0
+
+    while time.monotonic() < deadline:
+        if not xlib.XQueryPointer(
+            display, root,
+            ctypes.byref(root_ret), ctypes.byref(child_ret),
+            ctypes.byref(rx), ctypes.byref(ry),
+            ctypes.byref(wx_tmp), ctypes.byref(wy_tmp),
+            ctypes.byref(mask),
+        ):
+            break
+        if not (mask.value & 256):
+            break
+        nx = base_x + (rx.value - start_rx)
+        ny = base_y + (ry.value - start_ry)
+        if min_x is not None and max_x is not None:
+            nx = max(min_x, min(max_x, nx))
+        if min_y is not None and max_y is not None:
+            ny = max(min_y, min(max_y, ny))
+        if nx != last_x or ny != last_y:
+            last_x, last_y = nx, ny
+            xlib.XMoveWindow(display, win, nx, ny)
+            xlib.XFlush(display)
+        time.sleep(0.004)  # ~240Hz polling directly on local X11 socket
+
+    return {'x': last_x, 'y': last_y}
 
 
 def pin_all_workspaces(window):
     if not display:
         return
-    # Same EWMH _NET_WM_DESKTOP = 0xFFFFFFFF ClientMessage that CrossPet uses on GNOME/XWayland.
     event = XEvent()
     event.xclient.type = 33
     event.xclient.send_event = 1
@@ -233,6 +249,7 @@ def desktop_state():
         except (OSError, subprocess.SubprocessError, IndexError, ValueError):
             return {'fullscreen': False, 'workspace': -1}
 
+
 try:
     for line in sys.stdin:
         item = json.loads(line)
@@ -240,10 +257,14 @@ try:
             click_region(item['window'], item['rects'])
         elif item['action'] == 'sticky':
             pin_all_workspaces(item['window'])
-        elif item['action'] == 'no_shadow':
-            no_shadow(item['window'])
         elif item['action'] == 'start_move':
-            start_move(item['window'])
+            pos = drag_window(
+                item['window'],
+                item.get('minX'), item.get('maxX'),
+                item.get('minY'), item.get('maxY'),
+            )
+            if pos is not None:
+                print(json.dumps({'type': 'drag_done', **pos}), flush=True)
         elif item['action'] == 'fullscreen':
             print(json.dumps({'type': 'fullscreen', 'id': item['id'], **desktop_state()}), flush=True)
         elif item['action'] == 'backdrop_behind':
