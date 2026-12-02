@@ -237,14 +237,20 @@ function syncLiveBlur(visible) {
   }
   if (!nativeWindow || !liveBlurSupported || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
   const box = win.getBounds();
-  const surfaces = currentLiveCards.map((card, index) => ({
-    x: card.x,
-    y: card.y,
-    width: card.width,
-    height: card.height,
-    radius: card.radius,
-    blur: index === 0 ? (expanded ? 34 : 28) : 24,
-  }));
+  const surfaces = currentLiveCards.map((card, index) => {
+    const x = Math.min(Math.max(0, card.x), Math.max(0, box.width - 2));
+    const y = Math.min(Math.max(0, card.y), Math.max(0, box.height - 2));
+    const width = Math.min(card.width, Math.max(2, box.width - x));
+    const height = Math.min(card.height, Math.max(2, box.height - y));
+    return {
+      x,
+      y,
+      width,
+      height,
+      radius: Math.min(card.radius, Math.floor(Math.min(width, height) / 2)),
+      blur: index === 0 ? (expanded ? 34 : 28) : 24,
+    };
+  });
   liveBlurRequested = true;
   const payload = {
     action: 'live_blur',
@@ -642,7 +648,7 @@ async function start() {
   });
 
   // Expand transparent canvas once right on bottom-right corner drag start so the card resizes at full monitor Hz with 0 WM stalls.
-  on('corner-resize-start', () => {
+  on('corner-resize-start', leftOffset => {
     if (!win || win.isDestroyed() || !win.isVisible() || leaving) return null;
     cornerResizing = true;
     const current = win.getBounds();
@@ -655,12 +661,12 @@ async function start() {
     const maxWinH = Math.max(current.height, Math.min(area.y + area.height - current.y + 36, Math.round(area.height * 0.94)));
     if (maxWinW !== current.width || maxWinH !== current.height) {
       setWindowBoundsSafe({ x: current.x, y: current.y, width: maxWinW, height: maxWinH });
-      // Immediately resync GNOME live GPU blur with the expanded winWidth/winHeight so aspect ratio stays 1:1.
       syncLiveBlur(true);
     }
     const actual = win.getBounds();
+    const safeLeft = Number.isFinite(leftOffset) ? Math.max(16, Math.round(leftOffset)) : 54;
     return {
-      maxCardWidth: Math.max(340, actual.width - 72),
+      maxCardWidth: Math.max(340, actual.width - safeLeft - 36),
       maxCardHeight: Math.max(260, actual.height - topPad - bottomPad),
     };
   });
@@ -682,7 +688,6 @@ async function start() {
     customWindowSize = { width: nextWinW, height: nextWinH };
     customPosition = { x: nextX, y: current.y };
     setWindowBoundsSafe({ x: nextX, y: current.y, width: nextWinW, height: nextWinH });
-    syncLiveBlur(true);
     if (!liveBlurCards.length) {
       backdropStaticCount = 0;
       scheduleLiveBackdrop(30, true);

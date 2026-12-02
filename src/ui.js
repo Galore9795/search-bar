@@ -1195,7 +1195,7 @@ resizeGrip.addEventListener('pointerdown', event => {
     maxH: 900,
   };
   resizeGrip.setPointerCapture(event.pointerId);
-  void api.cornerResizeStart().then(limits => {
+  void api.cornerResizeStart(leftOffset).then(limits => {
     if (cornerResize && limits) {
       cornerResize.maxW = limits.maxCardWidth;
       cornerResize.maxH = limits.maxCardHeight;

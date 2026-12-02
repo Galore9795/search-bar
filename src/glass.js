@@ -84,6 +84,7 @@ class GlassMaterial {
 
   setMorphing(active) {
     this.morphing = active;
+    this.surfaces[0]?.classList.toggle('is-morphing', active);
   }
 
   measure() {
