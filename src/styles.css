@@ -91,59 +91,8 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
 .card.is-dragging {
   cursor: grabbing;
 }
-.card.is-corner-resizing {
-  user-select: none;
-  box-shadow: 0 14px 32px -6px rgba(0, 0, 0, .30), 0 3px 10px -2px rgba(0, 0, 0, .18);
-}
-.card.is-morphing > .glass-shadow,
-.card.is-corner-resizing > .glass-shadow {
+.card.is-morphing > .glass-shadow {
   opacity: 0;
-}
-
-/* Bottom-right corner only concentric white curved arc (R=28 concentric with card's 32px radius) */
-.resize-grip {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 8;
-  width: 36px;
-  height: 36px;
-  border-bottom-right-radius: 32px;
-  cursor: default;
-  touch-action: none;
-  pointer-events: none;
-}
-.resize-grip::before {
-  /* Clickable hit area hugging only the outer bottom-right rim so it never blocks the circular button */
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 24px;
-  height: 24px;
-  border-bottom-right-radius: 32px;
-  pointer-events: auto;
-}
-.resize-grip svg {
-  width: 36px;
-  height: 36px;
-  color: rgba(255, 255, 255, .90);
-  filter: drop-shadow(0 0 4px rgba(255, 255, 255, .24)) drop-shadow(0 1px 3px rgba(0, 0, 0, .42));
-  opacity: 0;
-  transform: scale(.94);
-  transform-origin: 85% 85%;
-  pointer-events: none;
-  transition: opacity 160ms var(--ease-out), transform 240ms var(--spring);
-}
-.card.near-resize .resize-grip svg,
-.resize-grip:hover svg {
-  opacity: .88;
-  transform: scale(1);
-}
-.card.is-corner-resizing .resize-grip svg {
-  opacity: 1;
-  color: #ffffff;
-  transform: scale(1.02);
 }
 
 /* Shadow & Material layers */

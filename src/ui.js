@@ -23,7 +23,6 @@ const plusMenu = el('plus-menu');
 const sendBtn = el('send');
 const clearBtn = el('clear');
 const compactSuffix = el('compact-suffix');
-const resizeGrip = el('resize-grip');
 
 const material = new GlassMaterial(card, actionChip);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -56,7 +55,6 @@ let state = {
   history: [],
   contentSearch: false,
   openSources: {},
-  customSize: null,
 };
 
 let actions = [];
@@ -75,8 +73,6 @@ let instant = false;
 let revealRequest = 0;
 let panelMoving = true;
 let peekDragStartY = null;
-let cornerResize = null;
-let cornerRaf = 0;
 
 function node(tag, className = '', value = '') {
   const item = document.createElement(tag);
@@ -141,7 +137,7 @@ function select(index) {
 const moving = () => !instant && !reducedMotion.matches;
 
 function resize(force = false) {
-  if ((heightMotion || cornerResize) && !force) return;
+  if (heightMotion && !force) return;
   const height = panel.offsetHeight;
   material.setStage(state.stage);
   const geometry = material.measure();
@@ -200,32 +196,10 @@ function morphCard(fromWidth, fromHeight) {
   };
 }
 
-function clearCustomSize() {
-  state.customSize = null;
-  card.style.width = '';
-  card.style.height = '';
-  card.style.maxHeight = '';
-  card.style.marginLeft = '';
-  panel.style.alignItems = '';
-}
-
-function applyCustomSize() {
-  if (state.stage === 'card' && state.customSize) {
-    card.style.width = `${state.customSize.width}px`;
-    card.style.height = `${state.customSize.height}px`;
-    card.style.maxHeight = 'none';
-  } else if (!cornerResize) {
-    card.style.width = '';
-    card.style.height = '';
-    card.style.maxHeight = '';
-  }
-}
-
 function setStage(nextStage) {
   const prevStage = state.stage;
   state.stage = nextStage;
   state.menuOpen = false;
-  if (nextStage !== 'card') clearCustomSize();
   if (nextStage === 'compact') {
     state.view = '';
     state.notice = '';
@@ -872,7 +846,6 @@ function updateDock() {
   const inCard = state.stage === 'card';
   const inCompact = state.stage === 'compact';
   cardDock.hidden = inPeek;
-  resizeGrip.hidden = !inCard;
   plusBtn.hidden = !inCard;
   plusBtn.setAttribute('aria-expanded', String(state.menuOpen));
   plusMenu.hidden = !(inCard && state.menuOpen);
@@ -926,7 +899,6 @@ function render(scroll = false) {
   actions = [];
 
   panel.dataset.stage = state.stage;
-  applyCustomSize();
   updateHeader();
   updatePeek();
   updateDock();
@@ -1147,98 +1119,12 @@ peekHandle.addEventListener('pointermove', event => {
 peekHandle.addEventListener('pointerup', () => { peekDragStartY = null; });
 peekHandle.addEventListener('pointercancel', () => { peekDragStartY = null; });
 
-// Stage 3 native Mutter free-floating window drag on top header drag-region
+// Stage 3 native 240Hz X11 drag on top header drag-region
 dragRegion.addEventListener('pointerdown', event => {
   if (event.button !== 0 || headerPill.contains(event.target)) return;
   event.preventDefault();
   api.dragStart();
 });
-
-// Proximity reveal for the bottom-right iPadOS curved white arc resize handle
-card.addEventListener('pointermove', event => {
-  if (state.stage !== 'card' || cornerResize) return;
-  const rect = card.getBoundingClientRect();
-  const dx = rect.right - event.clientX;
-  const dy = rect.bottom - event.clientY;
-  const near = dx >= -6 && dy >= -6 && Math.hypot(Math.max(0, dx), Math.max(0, dy)) <= 56;
-  card.classList.toggle('near-resize', near);
-});
-card.addEventListener('pointerleave', () => {
-  if (!cornerResize) card.classList.remove('near-resize');
-});
-
-// Stage 3 bottom-right corner only free-resize gesture (runs at full monitor Hz with live GPU blur sync)
-resizeGrip.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || state.stage !== 'card') return;
-  event.preventDefault();
-  event.stopPropagation();
-  stopHeightMotion();
-  const measured = material.measure()[0];
-  const leftOffset = measured ? measured.x : 54;
-  const bodyPadLeft = parseFloat(getComputedStyle(document.body).paddingLeft) || 36;
-  const startW = card.offsetWidth;
-  const startH = card.offsetHeight;
-  panel.style.alignItems = 'flex-start';
-  card.style.marginLeft = `${Math.max(0, leftOffset - bodyPadLeft)}px`;
-  card.style.width = `${startW}px`;
-  card.style.height = `${startH}px`;
-  card.style.maxHeight = 'none';
-  card.classList.add('is-corner-resizing');
-  material.setMorphing(true);
-  cornerResize = {
-    startX: event.clientX,
-    startY: event.clientY,
-    startW,
-    startH,
-    leftOffset,
-    maxW: 960,
-    maxH: 900,
-  };
-  resizeGrip.setPointerCapture(event.pointerId);
-  void api.cornerResizeStart(leftOffset).then(limits => {
-    if (cornerResize && limits) {
-      cornerResize.maxW = limits.maxCardWidth;
-      cornerResize.maxH = limits.maxCardHeight;
-    }
-  });
-});
-
-resizeGrip.addEventListener('pointermove', event => {
-  if (!cornerResize) return;
-  const nextW = Math.round(Math.min(cornerResize.maxW, Math.max(320, cornerResize.startW + (event.clientX - cornerResize.startX))));
-  const nextH = Math.round(Math.min(cornerResize.maxH, Math.max(220, cornerResize.startH + (event.clientY - cornerResize.startY))));
-  card.style.width = `${nextW}px`;
-  card.style.height = `${nextH}px`;
-  if (!cornerRaf) {
-    cornerRaf = requestAnimationFrame(() => {
-      cornerRaf = 0;
-      if (!cornerResize) return;
-      const geometry = material.measure();
-      if (geometry.length) {
-        api.liveRect(geometry.map(({ x, y, width, height, radius }) => ({ x, y, width, height, radius })));
-      }
-    });
-  }
-});
-
-const finishCornerResize = async () => {
-  if (!cornerResize) return;
-  const { leftOffset } = cornerResize;
-  cornerResize = null;
-  if (cornerRaf) { cancelAnimationFrame(cornerRaf); cornerRaf = 0; }
-  const finalW = card.offsetWidth;
-  const finalH = card.offsetHeight;
-  card.classList.remove('is-corner-resizing', 'near-resize');
-  state.customSize = { width: finalW, height: finalH };
-  await api.cornerResizeEnd({ width: finalW, height: finalH, leftOffset });
-  panel.style.alignItems = '';
-  card.style.marginLeft = '';
-  material.setMorphing(false);
-  lastSize = '';
-  resize(true);
-};
-resizeGrip.addEventListener('pointerup', () => { void finishCornerResize(); });
-resizeGrip.addEventListener('pointercancel', () => { void finishCornerResize(); });
 
 // Top header buttons
 cardClose.addEventListener('click', () => {
@@ -1329,7 +1215,6 @@ api.onSummon((height, backdrop) => {
   instant = true;
   panel.classList.add('is-instant');
   try {
-    clearCustomSize();
     state.menuOpen = false;
     state.stage = 'compact';
     state.view = '';
