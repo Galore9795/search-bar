@@ -61,11 +61,13 @@ class GlassMaterial {
     this.crop = null;
     this.pendingCrop = null;
     this.texture = null;
+    this.liveActive = false;
     this.liveCards = [];
     this.stableCards = [];
     this.layers = {};
     this.geometry = [];
     this.stage = 'compact';
+    this.morphing = false;
     this.ready = Promise.resolve();
     this.painted = null;
     this.warmTimer = 0;
@@ -78,6 +80,10 @@ class GlassMaterial {
       const canvas = surface.querySelector('.material canvas');
       if (canvas) canvas.dataset.geometry = '';
     }
+  }
+
+  setMorphing(active) {
+    this.morphing = active;
   }
 
   measure() {
@@ -128,9 +134,9 @@ class GlassMaterial {
       this.texture = image;
       this.schedule();
       this.warmTimer = setTimeout(() => {
-        if (this.texture !== image) return;
+        if (this.texture !== image || this.liveActive) return;
         requestIdleCallback(() => {
-          if (this.texture !== image) return;
+          if (this.texture !== image || this.liveActive) return;
           this.frostLayer();
           this.sharpLayer();
         }, { timeout: 600 });
@@ -162,18 +168,19 @@ class GlassMaterial {
 
   setLiveBlur(cards) {
     this.liveCards = cards;
+    this.liveActive = Array.isArray(cards) && cards.length > 0;
     this.updateLiveCards();
   }
 
   updateLiveCards() {
-    this.liveCards = this.stableCards.map((stable, index) => {
-      const card = this.liveCards[index];
-      return card && ['x', 'y', 'width', 'height', 'radius'].every(key => stable[key] === card[key]) ? card : null;
-    });
     for (const surface of this.surfaces) surface.classList.remove('is-live-blur');
-    this.stableCards.forEach((stable, index) => {
-      const surface = this.surfaces[stable.surfaceIndex ?? index];
-      if (surface && this.liveCards[index]) surface.classList.add('is-live-blur');
+    if (!this.liveActive) return;
+    // Keep live-blur class pinned across smooth morph frames so CSS never flashes to CPU canvas fallback.
+    this.geometry.forEach((geom, index) => {
+      const surface = this.surfaces[geom.surfaceIndex ?? index];
+      if (surface && (this.liveCards[index] || this.morphing)) {
+        surface.classList.add('is-live-blur');
+      }
     });
   }
 
@@ -190,16 +197,23 @@ class GlassMaterial {
       this.frame = 0;
       this.geometry.forEach((geometry, index) => {
         const surfaceIdx = geometry.surfaceIndex ?? index;
-        this.paintShadow(this.shadows[surfaceIdx], geometry, surfaceIdx);
-        if (this.texture && this.crop) this.paint(this.surfaces[surfaceIdx], geometry);
+        // Skip heavy CPU SDF/backdrop repaints while morphing; CSS stretches shadow smoothly at 0ms CPU.
+        if (!this.morphing) {
+          this.paintShadow(this.shadows[surfaceIdx], geometry, surfaceIdx);
+        }
+        // Skip CPU backdrop canvas painting completely when GNOME native GPU live blur is active.
+        if (!this.liveActive && this.texture && this.crop) {
+          this.paint(this.surfaces[surfaceIdx], geometry);
+        }
       });
-      if (this.surfaces[0].classList.contains('has-backdrop')) {
+      if (this.liveActive || this.surfaces[0].classList.contains('has-backdrop')) {
         this.painted?.();
         this.painted = null;
       }
     });
   }
 
+  // Half-resolution compact-support C2 SDF elevation shadow with Bayer dithering (4x faster, visually identical).
   paintShadow(canvas, position, surfaceIdx) {
     if (!canvas || !position.width || !position.height) return;
     const isChip = surfaceIdx === 1;
@@ -211,11 +225,14 @@ class GlassMaterial {
     if (canvas.dataset.shadowGeometry === signature) return;
     canvas.dataset.shadowGeometry = signature;
 
+    const scale = 0.5;
     const w = position.width;
     const h = position.height;
     const r = Math.min(position.radius, h / 2, w / 2);
-    const cw = w + padX * 2;
-    const ch = h + padTop + padBottom;
+    const fullW = w + padX * 2;
+    const fullH = h + padTop + padBottom;
+    const cw = Math.max(2, Math.ceil(fullW * scale));
+    const ch = Math.max(2, Math.ceil(fullH * scale));
     canvas.width = cw;
     canvas.height = ch;
     canvas.style.left = `${-padX}px`;
@@ -227,23 +244,24 @@ class GlassMaterial {
     const frame = ctx.createImageData(cw, ch);
     const out = frame.data;
 
-    const cardCx = padX + w * 0.5;
-    const cardCy = padTop + h * 0.5;
-    const cardHx = w * 0.5;
-    const cardHy = h * 0.5;
+    const cardCx = (padX + w * 0.5) * scale;
+    const cardCy = (padTop + h * 0.5) * scale;
+    const cardHx = w * 0.5 * scale;
+    const cardHy = h * 0.5 * scale;
+    const rs = r * scale;
 
-    const oy1 = 1.5;
-    const r1 = isChip ? 6.0 : 8.5;
+    const oy1 = 1.5 * scale;
+    const r1 = (isChip ? 6.0 : 8.5) * scale;
     const alpha1 = isChip ? 0.14 : 0.16;
 
-    const shrink = isChip ? 2 : 3;
-    const r2Base = isChip ? 13 : 23;
+    const shrink = (isChip ? 2 : 3) * scale;
+    const r2Base = (isChip ? 13 : 23) * scale;
     const alpha2 = isChip ? 0.14 : 0.16;
     const ambCx = cardCx;
-    const ambCy = cardCy + 2.0;
-    const ambHx = Math.max(4, cardHx - shrink);
-    const ambHy = Math.max(4, cardHy - 1.5);
-    const ambR = Math.max(4, r - shrink);
+    const ambCy = cardCy + 2.0 * scale;
+    const ambHx = Math.max(2, cardHx - shrink);
+    const ambHy = Math.max(2, cardHy - 1.5 * scale);
+    const ambR = Math.max(2, rs - shrink);
 
     const invR1 = 1 / r1;
     const invCardHy = 1 / Math.max(1, cardHy);
@@ -256,11 +274,11 @@ class GlassMaterial {
       const invR2 = 1 / r2;
       for (let x = 0; x < cw; x++) {
         const px = x + 0.5;
-        const dCard = roundedRectSdf(px, py, cardCx, cardCy, cardHx, cardHy, r);
-        if (dCard < -1.2) continue;
+        const dCard = roundedRectSdf(px, py, cardCx, cardCy, cardHx, cardHy, rs);
+        if (dCard < -0.8) continue;
 
         let a = 0;
-        const d1 = roundedRectSdf(px, py, cardCx, cardCy + oy1, cardHx, cardHy, r);
+        const d1 = roundedRectSdf(px, py, cardCx, cardCy + oy1, cardHx, cardHy, rs);
         if (d1 < r1) {
           const u1 = d1 <= 0 ? 1 : 1 - d1 * invR1;
           a = alpha1 * u1 * u1 * u1;
@@ -271,10 +289,6 @@ class GlassMaterial {
           const u2sq = u2 * u2;
           const a2 = alpha2 * u2sq * u2sq * (2 - u2);
           a = a + a2 - a * a2;
-        }
-        if (dCard >= -0.2 && dCard < 0.85) {
-          const edgeContact = 0.08 * (1 - Math.max(0, dCard) / 0.85);
-          a = a + edgeContact - a * edgeContact;
         }
         if (a <= 0.0004) continue;
         const dither = (BAYER4[bayerRow + (x & 3)] + 0.5) / 16 - 0.5;
@@ -348,23 +362,19 @@ class GlassMaterial {
     if (canvas.dataset.geometry === signature && surface.classList.contains('has-backdrop')) return;
     canvas.dataset.geometry = signature;
     const scale = this.crop.scale || 1;
-    if (position.kind !== 'card') {
-      canvas.width = Math.max(1, Math.ceil((position.width * scale) / 2));
-      canvas.height = Math.max(1, Math.ceil((position.height * scale) / 2));
-    } else {
-      canvas.width = position.width;
-      canvas.height = position.height;
-    }
+    canvas.width = Math.max(1, Math.ceil((position.width * scale) / 2));
+    canvas.height = Math.max(1, Math.ceil((position.height * scale) / 2));
     canvas.style.height = `${position.height}px`;
     const ctx = canvas.getContext('2d', { alpha: false });
     const frame = ctx.createImageData(canvas.width, canvas.height);
-    if (position.kind !== 'card') this.paintPill(frame, position);
-    else this.paintObsidianCard(frame, position);
+    // Pure frosted refraction layer; CSS .material::before always draws the live Obsidian gradient on top
+    // so resizing/morphing NEVER lags behind the card height.
+    this.paintRefraction(frame, position);
     ctx.putImageData(frame, 0, 0);
     surface.classList.add('has-backdrop');
   }
 
-  paintPill(frame, position) {
+  paintRefraction(frame, position) {
     const source = this.pillLayer();
     const scale = this.crop.scale || 1;
     const w = frame.width;
@@ -393,12 +403,12 @@ class GlassMaterial {
         const distance = radius - corner - Math.min(Math.max(qx, qy), 0);
         const edge = 1 - Math.min(1, Math.max(distance, 0) / rim);
         const curve = edge * edge;
-        const bend = 10.5 * curve;
-        const disp = 1.7 * curve * edge;
+        const bend = 10.0 * curve;
+        const disp = 1.6 * curve * edge;
         const normalX = Math.sign(dx) * (corner ? cx / corner : Number(qx > qy));
         const normalY = Math.sign(dy) * (corner ? cy / corner : Number(qy >= qx));
-        const baseX = originX + x - dx * .014;
-        const baseY = originY + y - dy * .022;
+        const baseX = originX + x - dx * .012;
+        const baseY = originY + y - dy * .018;
         const gx = Math.min(maxX, Math.max(0, Math.round(baseX - normalX * bend)));
         const gy = Math.min(maxY, Math.max(0, Math.round(baseY - normalY * bend)));
         const to = 4 * (y * w + x);
@@ -407,7 +417,7 @@ class GlassMaterial {
           const ry = Math.min(maxY, Math.max(0, Math.round(baseY - normalY * (bend - disp))));
           const bx = Math.min(maxX, Math.max(0, Math.round(baseX - normalX * (bend + disp))));
           const by = Math.min(maxY, Math.max(0, Math.round(baseY - normalY * (bend + disp))));
-          const sheen = Math.round(22 * curve * curve);
+          const sheen = Math.round(20 * curve * curve);
           out[to] = Math.min(255, srcData[4 * (ry * srcW + rx)] + sheen);
           out[to + 1] = Math.min(255, srcData[4 * (gy * srcW + gx) + 1] + sheen);
           out[to + 2] = Math.min(255, srcData[4 * (by * srcW + bx) + 2] + sheen);
@@ -417,137 +427,6 @@ class GlassMaterial {
           out[to + 1] = srcData[from + 1];
           out[to + 2] = srcData[from + 2];
         }
-        out[to + 3] = 255;
-      }
-    }
-  }
-
-  // Fallback software Obsidian Liquid Glass card: deep obsidian core + luminous translucent bottom dock.
-  paintObsidianCard(frame, position) {
-    const frost = this.frostLayer();
-    const sharp = this.sharpLayer();
-    const scale = this.crop.scale || 1;
-    const w = frame.width;
-    const h = frame.height;
-    const out = frame.data;
-    const frostData = frost.data;
-    const frostW = frost.width;
-    const frostMaxX = frostW - 1.001;
-    const frostMaxY = frost.height - 1.001;
-    const sharpData = sharp.data;
-    const sharpW = sharp.width;
-    const sharpMaxX = sharpW - 1.001;
-    const sharpMaxY = sharp.height - 1.001;
-    const centerX = (w - 1) / 2;
-    const centerY = (h - 1) / 2;
-    const radius = Math.min(position.radius, centerY, centerX);
-    const rim = 18;
-    const originX = this.crop.x / scale + position.x;
-    const originY = this.crop.y / scale + position.y;
-    const tintR = 5;
-    const tintG = 7;
-    const tintB = 11;
-
-    for (let y = 0; y < h; y++) {
-      const nyFrac = y / Math.max(1, h - 1);
-      // Deep obsidian body (0.89) with softly translucent top (0.76) and luminous frosted bottom dock (0.38).
-      let rowTint;
-      if (nyFrac < 0.11) {
-        rowTint = 0.76 + (0.89 - 0.76) * smoothstep(0, 0.11, nyFrac);
-      } else if (nyFrac <= 0.74) {
-        rowTint = 0.90;
-      } else {
-        rowTint = 0.90 - (0.90 - 0.38) * smoothstep(0.74, 0.96, nyFrac);
-      }
-      const rowKeep = 1 - rowTint;
-      const dy = y - centerY;
-      const qy = Math.abs(dy) - (centerY - radius);
-      const cy = Math.max(qy, 0);
-      const baseY = originY + y - dy * 0.010;
-      const fyFast = clamp(baseY * 0.5, 0, frostMaxY);
-      const y0f = fyFast | 0;
-      const y1f = y0f < frostMaxY ? y0f + 1 : y0f;
-      const tyf = fyFast - y0f;
-      const row0f = y0f * frostW;
-      const row1f = y1f * frostW;
-
-      for (let x = 0; x < w; x++) {
-        const dx = x - centerX;
-        const qx = Math.abs(dx) - (centerX - radius);
-        const cx = Math.max(qx, 0);
-        const corner = cx || cy ? Math.hypot(cx, cy) : 0;
-        const distance = radius - corner - Math.min(Math.max(qx, qy), 0);
-        const to = 4 * (y * w + x);
-
-        if (distance >= rim) {
-          const fx = clamp((originX + x - dx * 0.008) * 0.5, 0, frostMaxX);
-          const x0 = fx | 0;
-          const x1 = x0 < frostMaxX ? x0 + 1 : x0;
-          const tx = fx - x0;
-          const i00 = 4 * (row0f + x0);
-          const i10 = 4 * (row0f + x1);
-          const i01 = 4 * (row1f + x0);
-          const i11 = 4 * (row1f + x1);
-          const w00 = (1 - tx) * (1 - tyf);
-          const w10 = tx * (1 - tyf);
-          const w01 = (1 - tx) * tyf;
-          const w11 = tx * tyf;
-          const r = frostData[i00] * w00 + frostData[i10] * w10 + frostData[i01] * w01 + frostData[i11] * w11;
-          const g = frostData[i00 + 1] * w00 + frostData[i10 + 1] * w10 + frostData[i01 + 1] * w01 + frostData[i11 + 1] * w11;
-          const b = frostData[i00 + 2] * w00 + frostData[i10 + 2] * w10 + frostData[i01 + 2] * w01 + frostData[i11 + 2] * w11;
-          out[to] = r * rowKeep + tintR * rowTint;
-          out[to + 1] = g * rowKeep + tintG * rowTint;
-          out[to + 2] = b * rowKeep + tintB * rowTint;
-          out[to + 3] = 255;
-          continue;
-        }
-
-        const edge = 1 - clamp(distance / rim, 0, 1);
-        const curve = edge * edge;
-        const bend = 9.0 * curve * edge;
-        const disp = 1.2 * curve * edge;
-        const nx = Math.sign(dx) * (corner ? cx / corner : Number(qx > qy));
-        const ny = Math.sign(dy) * (corner ? cy / corner : Number(qy >= qx));
-
-        const baseX = originX + x - dx * 0.008;
-        const gx = baseX - nx * bend;
-        const gy = baseY - ny * bend;
-
-        const fR = sampleChannel(frostData, frostW, frostMaxX, frostMaxY, gx * 0.5, gy * 0.5, 0);
-        const fG = sampleChannel(frostData, frostW, frostMaxX, frostMaxY, gx * 0.5, gy * 0.5, 1);
-        const fB = sampleChannel(frostData, frostW, frostMaxX, frostMaxY, gx * 0.5, gy * 0.5, 2);
-
-        const sR = sampleChannel(sharpData, sharpW, sharpMaxX, sharpMaxY, baseX - nx * (bend - disp), baseY - ny * (bend - disp), 0);
-        const sG = sampleChannel(sharpData, sharpW, sharpMaxX, sharpMaxY, gx, gy, 1);
-        const sB = sampleChannel(sharpData, sharpW, sharpMaxX, sharpMaxY, baseX - nx * (bend + disp), baseY - ny * (bend + disp), 2);
-
-        const sharpMix = Math.min(0.45, curve * edge * 0.55);
-        let r = fR + (sR - fR) * sharpMix;
-        let g = fG + (sG - fG) * sharpMix;
-        let b = fB + (sB - fB) * sharpMix;
-
-        // Slightly more translucent outer meniscus rim so background tints subtly kiss the obsidian edge.
-        const localTint = clamp(rowTint - curve * 0.14, 0.30, 0.90);
-        const localKeep = 1 - localTint;
-        r = r * localKeep + tintR * localTint;
-        g = g * localKeep + tintG * localTint;
-        b = b * localKeep + tintB * localTint;
-
-        if (distance < 1.65) {
-          const rimBand = smoothstep(1.65, 0.25, distance);
-          const cornerGlow = Math.abs(nx * ny) * 0.30;
-          const topGlow = Math.max(0, -ny) * 0.34;
-          const botGlow = Math.max(0, ny) * 0.54;
-          const sideGlow = Math.abs(nx) * 0.14;
-          const spec = rimBand * Math.min(0.72, Math.max(topGlow, botGlow, sideGlow) + cornerGlow);
-          r += (245 - r) * spec;
-          g += (249 - g) * spec;
-          b += (255 - b) * spec;
-        }
-
-        out[to] = r;
-        out[to + 1] = g;
-        out[to + 2] = b;
         out[to + 3] = 255;
       }
     }

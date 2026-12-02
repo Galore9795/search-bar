@@ -44,6 +44,15 @@ xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctype
 xlib.XSendEvent.restype = ctypes.c_int
 xlib.XFlush.argtypes = [ctypes.c_void_p]
 xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+xlib.XUngrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+xlib.XQueryPointer.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong,
+    ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_uint),
+]
+xlib.XQueryPointer.restype = ctypes.c_int
 xext.XShapeCombineRectangles.argtypes = [
     ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_int,
     ctypes.POINTER(Rectangle), ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -122,6 +131,42 @@ def click_region(window, values):
     xlib.XFlush(display)
 
 
+def start_move(window):
+    if not display:
+        return
+    root = xlib.XDefaultRootWindow(display)
+    root_ret = ctypes.c_ulong()
+    child_ret = ctypes.c_ulong()
+    rx = ctypes.c_int()
+    ry = ctypes.c_int()
+    wx = ctypes.c_int()
+    wy = ctypes.c_int()
+    mask_ret = ctypes.c_uint()
+    xlib.XQueryPointer(
+        display, root,
+        ctypes.byref(root_ret), ctypes.byref(child_ret),
+        ctypes.byref(rx), ctypes.byref(ry),
+        ctypes.byref(wx), ctypes.byref(wy),
+        ctypes.byref(mask_ret),
+    )
+    xlib.XUngrabPointer(display, 0)
+    event = XEvent()
+    event.xclient.type = 33
+    event.xclient.send_event = 1
+    event.xclient.display = display
+    event.xclient.window = int(window)
+    event.xclient.message_type = xlib.XInternAtom(display, b'_NET_WM_MOVERESIZE', 0)
+    event.xclient.format = 32
+    event.xclient.data.l[0] = rx.value
+    event.xclient.data.l[1] = ry.value
+    event.xclient.data.l[2] = 8  # _NET_WM_MOVERESIZE_MOVE
+    event.xclient.data.l[3] = 1  # Button1
+    event.xclient.data.l[4] = 2  # Source: application / pager
+    mask = (1 << 19) | (1 << 20)
+    xlib.XSendEvent(display, root, 0, mask, ctypes.byref(event))
+    xlib.XFlush(display)
+
+
 def pin_all_workspaces(window):
     if not display:
         return
@@ -178,6 +223,8 @@ try:
             click_region(item['window'], item['rects'])
         elif item['action'] == 'sticky':
             pin_all_workspaces(item['window'])
+        elif item['action'] == 'start_move':
+            start_move(item['window'])
         elif item['action'] == 'fullscreen':
             print(json.dumps({'type': 'fullscreen', 'id': item['id'], **desktop_state()}), flush=True)
         elif item['action'] == 'backdrop_behind':

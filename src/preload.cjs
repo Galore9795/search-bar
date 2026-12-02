@@ -5,8 +5,7 @@ const requests = Object.fromEntries(channels.map(name => [name, (...args) => ipc
 contextBridge.exposeInMainWorld('prism', {
   ...requests,
   dragStart: () => ipcRenderer.send('drag-start'),
-  dragMove: () => ipcRenderer.send('drag-move'),
-  dragEnd: () => ipcRenderer.send('drag-end'),
+  liveRect: surfaces => ipcRenderer.send('live-rect', surfaces),
   onSummon: handler => ipcRenderer.on('summon', (_event, height, backdrop) => handler(height, backdrop)),
   onBackdrop: handler => ipcRenderer.on('backdrop', (_event, backdrop) => handler(backdrop)),
   onLiveBlur: handler => ipcRenderer.on('live-blur', (_event, cards) => handler(cards)),

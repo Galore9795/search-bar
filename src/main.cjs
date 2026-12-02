@@ -57,10 +57,11 @@ let liveBlurCards = [];
 let liveBlurGeneration = 0;
 let liveBlurRequested = false;
 let liveBlurTimer;
+let liveBlurInFlight = false;
+let liveBlurQueued = null;
 let currentLiveCards = [];
-let lastSurfaces = [];
 let customPosition = null;
-let dragState = null;
+let moveBackdropTimer;
 const leaveDuration = 150;
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
@@ -94,29 +95,23 @@ function bounds(height) {
   return base;
 }
 
-function clampPosition(x, y) {
-  const box = win.getBounds();
-  const primary = lastSurfaces[0] || { x: 36, y: topPad, width: box.width - 72, height: composerHeight };
-  const margin = 8;
-  const minX = area.x + margin - primary.x;
-  const maxX = area.x + area.width - margin - (primary.x + primary.width);
-  const minY = area.y + margin - primary.y;
-  const maxY = area.y + area.height - margin - (primary.y + primary.height);
-  return {
-    x: Math.round(Math.min(Math.max(x, minX), Math.max(minX, maxX))),
-    y: Math.round(Math.min(Math.max(y, minY), Math.max(minY, maxY))),
-  };
+function sanitizeShapes(surfaces) {
+  return (Array.isArray(surfaces) ? surfaces : []).slice(0, 2).filter(rect => rect &&
+    ['x', 'y', 'width', 'height', 'radius'].every(key => Number.isInteger(rect[key]) && rect[key] >= 0 && rect[key] < 4000) && rect.radius <= 64)
+    .map(({ x, y, width, height, radius }) => ({ x, y, width, height, radius }));
 }
 
 function layout(surfaces, liveCount = 0) {
   const box = bounds(windowHeight);
   const current = win.getBounds();
-  if (['x', 'y', 'width', 'height'].some(key => current[key] !== box[key])) win.setBounds(box);
+  // Never fight native Mutter window position while visible unless dimensions actually changed.
+  const needResize = current.width !== box.width || current.height !== box.height;
+  const needMove = !win.isVisible() && (current.x !== box.x || current.y !== box.y);
+  if (needResize || needMove) win.setBounds(box);
   const inset = box.width <= 440 ? 16 : 36;
   const cards = surfaces?.length
     ? surfaces
     : [{ x: inset, y: topPad, width: box.width - 2 * inset, height: composerHeight, radius: Math.round(composerHeight / 2) }];
-  lastSurfaces = cards;
   currentLiveCards = cards.slice(0, liveCount);
   const scale = displayScale || 1;
   const shape = [];
@@ -151,7 +146,7 @@ function applyInputShape() {
     if (win.isDestroyed() || leaving) return;
     const window = win.getNativeWindowHandle().readUInt32LE();
     nativeSend({ action: 'shape', window, rects: inputShape });
-  }, 32);
+  }, 24);
 }
 
 function pinAllWorkspaces() {
@@ -169,13 +164,13 @@ function schedulePinWorkspaces() {
 function dismiss() {
   if (!win || win.isDestroyed() || !win.isVisible() || leaving) return;
   leaving = true;
-  dragState = null;
   stopFocusCheck();
   stopLiveBackdrop();
   syncLiveBlur(false);
   clearTimeout(shapeTimer);
   clearTimeout(pinTimer);
   clearTimeout(liveBlurTimer);
+  clearTimeout(moveBackdropTimer);
   nativeSend({ action: 'shape', window: win.getNativeWindowHandle().readUInt32LE(), rects: [] });
   win.webContents.send('dismiss');
   leaveTimer = setTimeout(() => {
@@ -203,14 +198,22 @@ function setLiveBlurCards(cards) {
   if (win && !win.isDestroyed()) win.webContents.send('live-blur', cards);
 }
 
+function flushLiveBlur(payload) {
+  liveBlurInFlight = true;
+  nativeSend(payload);
+}
+
 function syncLiveBlur(visible) {
   if (!visible || !currentLiveCards.length) {
     clearTimeout(liveBlurTimer);
     liveBlurGeneration++;
+    liveBlurQueued = null;
     setLiveBlurCards([]);
     if (liveBlurRequested) {
       liveBlurRequested = false;
-      nativeSend({ action: 'live_blur', target: 'prism', spec: { visible: false } });
+      const offPayload = { action: 'live_blur', id: liveBlurGeneration, target: 'prism', spec: { visible: false } };
+      if (liveBlurInFlight) liveBlurQueued = offPayload;
+      else flushLiveBlur(offPayload);
     }
     return;
   }
@@ -225,7 +228,7 @@ function syncLiveBlur(visible) {
     blur: index === 0 ? (expanded ? 34 : 28) : 24,
   }));
   liveBlurRequested = true;
-  nativeSend({
+  const payload = {
     action: 'live_blur',
     id: ++liveBlurGeneration,
     target: 'prism',
@@ -235,7 +238,13 @@ function syncLiveBlur(visible) {
       winHeight: box.height,
       surfaces,
     },
-  });
+  };
+  if (liveBlurInFlight) {
+    // Coalesce rapid morph frames so we always send the newest rect with zero D-Bus queue backlog.
+    liveBlurQueued = payload;
+  } else {
+    flushLiveBlur(payload);
+  }
 }
 
 function stopLiveBackdrop() {
@@ -292,6 +301,8 @@ function startNativeWindow() {
   const handleDisconnect = () => {
     if (nativeWindow !== child) return;
     nativeWindow = null;
+    liveBlurInFlight = false;
+    liveBlurQueued = null;
     stopLiveBackdrop();
     syncLiveBlur(false);
   };
@@ -301,6 +312,13 @@ function startNativeWindow() {
   readline.createInterface({ input: child.stdout }).on('line', line => {
     const reply = JSON.parse(line);
     if (reply.type === 'live_blur') {
+      liveBlurInFlight = false;
+      if (liveBlurQueued) {
+        const next = liveBlurQueued;
+        liveBlurQueued = null;
+        flushLiveBlur(next);
+        return;
+      }
       if (reply.id !== liveBlurGeneration || !liveBlurRequested || !win ||
           win.isDestroyed() || !win.isVisible() || leaving) return;
       liveBlurSupported = reply.supported === true;
@@ -393,7 +411,6 @@ async function show() {
     displayScale = display.scaleFactor || 1;
     expanded = false;
     customPosition = null;
-    dragState = null;
     const maxHeight = Math.max(200, Math.min(600, Math.floor(area.height * 0.80) - topPad - bottomPad));
     windowHeight = maxHeight + topPad + bottomPad;
     layout();
@@ -495,9 +512,11 @@ async function start() {
   const primary = screen.getPrimaryDisplay();
   area = primary.workArea;
   displayScale = primary.scaleFactor || 1;
+  // type: 'utility' + skipTaskbar enables native Mutter _NET_WM_ACTION_MOVE (60/120Hz compositor dragging)
+  // while staying hidden from Ubuntu Dock / Alt-Tab and floating above all workspaces.
   win = new BrowserWindow({
     ...bounds(compactHeight), show: false, title: 'Prism', frame: false, transparent: true, backgroundColor: '#00000000',
-    type: 'toolbar', alwaysOnTop: true, resizable: false, fullscreenable: false, hasShadow: false,
+    type: 'utility', skipTaskbar: true, alwaysOnTop: true, resizable: false, fullscreenable: false, hasShadow: false,
     icon: path.join(__dirname, 'prism.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
@@ -509,6 +528,23 @@ async function start() {
     if (x !== position.x || y !== position.y) win.setPosition(position.x, position.y);
     applyInputShape();
     schedulePinWorkspaces();
+  });
+  win.on('move', () => {
+    if (!win.isVisible() || leaving) return;
+    const [x, y] = win.getPosition();
+    customPosition = { x, y };
+    const display = screen.getDisplayNearestPoint({ x: x + 250, y: y + 80 });
+    if (display) {
+      area = display.workArea;
+      displayScale = display.scaleFactor || 1;
+    }
+    if (!liveBlurCards.length) {
+      clearTimeout(moveBackdropTimer);
+      moveBackdropTimer = setTimeout(() => {
+        backdropStaticCount = 0;
+        scheduleLiveBackdrop(20, true);
+      }, 90);
+    }
   });
   win.on('resize', applyInputShape);
   win.on('blur', () => {
@@ -524,11 +560,11 @@ async function start() {
     clearTimeout(leaveTimer);
     clearTimeout(pinTimer);
     clearTimeout(liveBlurTimer);
+    clearTimeout(moveBackdropTimer);
     leaving = false;
-    dragState = null;
     customPosition = null;
   });
-  win.on('closed', () => { stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(shapeTimer); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); nativeWindow?.stdin.end(); });
+  win.on('closed', () => { stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(shapeTimer); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); clearTimeout(moveBackdropTimer); nativeWindow?.stdin.end(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -539,47 +575,26 @@ async function start() {
     if (validSender(event)) return handle(...args);
   });
 
-  // Smooth free-floating window drag using main-process cursor DIP coordinates.
+  // Hand off dragging directly to GNOME Mutter via _NET_WM_MOVERESIZE for native 60/120Hz fluidity.
   ipcMain.on('drag-start', event => {
     if (!validSender(event) || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
-    const cursor = screen.getCursorScreenPoint();
-    const [winX, winY] = win.getPosition();
-    dragState = { cursorX: cursor.x, cursorY: cursor.y, winX, winY };
+    const window = win.getNativeWindowHandle().readUInt32LE();
+    nativeSend({ action: 'start_move', window });
   });
-  ipcMain.on('drag-move', event => {
-    if (!validSender(event) || !dragState || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
-    const cursor = screen.getCursorScreenPoint();
-    const display = screen.getDisplayNearestPoint(cursor);
-    if (display) {
-      area = display.workArea;
-      displayScale = display.scaleFactor || 1;
-    }
-    const next = clampPosition(
-      dragState.winX + (cursor.x - dragState.cursorX),
-      dragState.winY + (cursor.y - dragState.cursorY),
-    );
-    customPosition = next;
-    win.setPosition(next.x, next.y);
-  });
-  ipcMain.on('drag-end', event => {
-    if (!validSender(event) || !dragState) return;
-    dragState = null;
-    if (win && !win.isDestroyed() && win.isVisible() && !leaving) {
-      const [x, y] = win.getPosition();
-      customPosition = { x, y };
-      if (!liveBlurCards.length) {
-        backdropStaticCount = 0;
-        scheduleLiveBackdrop(30, true);
-      }
-    }
+
+  // Lightweight live blur geometry stream during morph animations (zero XShape churn, backpressure-coalesced).
+  ipcMain.on('live-rect', (event, surfaces) => {
+    if (!validSender(event) || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
+    const shapes = sanitizeShapes(surfaces);
+    if (!shapes.length) return;
+    currentLiveCards = shapes;
+    syncLiveBlur(true);
   });
 
   on('resize', (_height, nextExpanded, surfaces, liveCount) => {
     const wasExpanded = expanded;
     expanded = nextExpanded === true;
-    const shapes = (Array.isArray(surfaces) ? surfaces : []).slice(0, 2).filter(rect => rect &&
-      ['x', 'y', 'width', 'height', 'radius'].every(key => Number.isInteger(rect[key]) && rect[key] >= 0 && rect[key] < 4000) && rect.radius <= 64)
-      .map(({ x, y, width, height, radius }) => ({ x, y, width, height, radius }));
+    const shapes = sanitizeShapes(surfaces);
     layout(shapes, Number.isInteger(liveCount) && liveCount >= 0 ? Math.min(liveCount, shapes.length) : 0);
     if (expanded !== wasExpanded && win.isVisible() && !leaving) {
       backdropStaticCount = 0;

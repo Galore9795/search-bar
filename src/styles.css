@@ -1,6 +1,8 @@
 :root {
   color-scheme: dark;
-  font-family: 'Geist', 'Inter', 'Noto Sans CJK SC', system-ui, sans-serif;
+  font-family: 'SF Pro Text', 'Inter', 'Noto Sans', 'Ubuntu Sans', 'Noto Sans CJK SC', system-ui, sans-serif;
+  font-stretch: normal;
+  -webkit-font-smoothing: antialiased;
   --text: #f7f9fc;
   --secondary: rgba(235, 241, 248, 0.84);
   --muted: rgba(206, 218, 232, 0.64);
@@ -70,7 +72,6 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
   max-height: var(--height-cap);
   border-radius: 32px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, .38);
-  transition: width 420ms var(--spring-soft), border-radius 360ms var(--ease-out);
 }
 .stage[data-stage='compact'] .card {
   width: min(428px, 100%);
@@ -141,7 +142,8 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
     linear-gradient(180deg, rgba(0, 0, 0, .42) 0%, rgba(0, 0, 0, .24) 68%, rgba(12, 18, 28, .12) 100%);
 }
 
-/* Stage 3 (Expanded Card): deep obsidian reading core + translucent luminous frosted bottom dock */
+/* Stage 3 (Expanded Card): CSS always owns the dynamic Obsidian-to-translucent gradient so it scales at 0ms lag */
+.stage[data-stage='card'] .card.has-backdrop .material::before,
 .stage[data-stage='card'] .card.is-live-blur .material::before {
   background:
     radial-gradient(ellipse 92% 70% at 50% 42%, rgba(0, 0, 0, .28) 0%, rgba(0, 0, 0, .06) 72%, transparent 100%),
@@ -155,9 +157,6 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
       rgba(22, 26, 36, .34) 100%
     );
 }
-.stage[data-stage='card'] .card.has-backdrop:not(.is-live-blur) .material::before {
-  background: none;
-}
 
 /* Specular Liquid Glass Fresnel bevel rims */
 .card .material::after {
@@ -170,10 +169,7 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
     radial-gradient(ellipse 70% 24% at 50% 0%, rgba(255, 255, 255, .14), transparent 72%),
     radial-gradient(ellipse 68% 18% at 50% 100%, rgba(215, 236, 255, .12), transparent 76%);
 }
-.stage[data-stage='card'] .card.has-backdrop:not(.is-live-blur) .material::after {
-  box-shadow: none;
-  background: none;
-}
+.stage[data-stage='card'] .card.has-backdrop .material::after,
 .stage[data-stage='card'] .card.is-live-blur .material::after {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, .34),
@@ -328,9 +324,9 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
 .peek-content {
   color: #f7f9fc;
   font-size: 15.5px;
-  font-weight: 460;
-  line-height: 1.46;
-  letter-spacing: -.01em;
+  font-weight: 450;
+  line-height: 1.48;
+  letter-spacing: 0;
   cursor: pointer;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -504,14 +500,15 @@ button svg { width: 16px; height: 16px; flex: 0 0 auto; stroke-width: 1.8; }
 }
 .stage[data-stage='compact'] #query {
   font-size: 16.5px;
-  font-weight: 480;
+  font-weight: 500;
   line-height: 1.4;
-  letter-spacing: -.012em;
+  letter-spacing: 0;
 }
 .stage[data-stage='card'] #query {
   font-size: 14px;
   font-weight: 450;
-  line-height: 1.35;
+  line-height: 1.38;
+  letter-spacing: 0;
 }
 #query::placeholder {
   color: rgba(242, 247, 255, .56);

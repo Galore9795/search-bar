@@ -66,14 +66,12 @@ let searchRequest = 0;
 let answerId = 0;
 let lastSize = '';
 let heightMotion = null;
+let morphRaf = 0;
 let bodyMotion = null;
 let viewKey = '';
 let instant = false;
 let revealRequest = 0;
 let panelMoving = true;
-let morphBackdropHeight = 0;
-let dragging = false;
-let dragRaf = 0;
 let peekDragStartY = null;
 
 function node(tag, className = '', value = '') {
@@ -144,40 +142,53 @@ function resize(force = false) {
   material.setStage(state.stage);
   const geometry = material.measure();
   const isExpanded = state.stage !== 'compact';
-  const cardMoving = Boolean(heightMotion) || morphBackdropHeight > 0;
-  const stableCount = panelMoving || cardMoving ? 0 : geometry.length;
-  const signature = JSON.stringify([height, isExpanded, state.stage, geometry, stableCount, morphBackdropHeight]);
+  // Keep live blur enabled even across size transitions; only disable while initial summon/dismiss transform runs.
+  const stableCount = panelMoving ? 0 : geometry.length;
+  const signature = JSON.stringify([height, isExpanded, state.stage, geometry, stableCount]);
   if (lastSize !== signature) {
     lastSize = signature;
-    const backdrop = morphBackdropHeight && geometry[0]
-      ? [{ ...geometry[0], height: Math.max(geometry[0].height, morphBackdropHeight) }, ...geometry.slice(1)]
-      : geometry;
-    material.setGeometry(backdrop, geometry.slice(0, stableCount));
+    material.setGeometry(geometry, geometry.slice(0, stableCount));
     const ipcShapes = geometry.map(({ x, y, width, height: h, radius }) => ({ x, y, width, height: h, radius }));
     void api.resize(height, isExpanded, ipcShapes, stableCount);
   }
 }
 
 function stopHeightMotion() {
+  if (morphRaf) {
+    cancelAnimationFrame(morphRaf);
+    morphRaf = 0;
+  }
   if (!heightMotion) return;
   heightMotion.cancel();
   heightMotion = null;
-  morphBackdropHeight = 0;
+  material.setMorphing(false);
   lastSize = '';
 }
 
-function morphCard(fromHeight) {
+function morphCard(fromWidth, fromHeight) {
+  const toWidth = card.offsetWidth;
   const toHeight = card.offsetHeight;
-  if (!moving() || !fromHeight || Math.abs(toHeight - fromHeight) < 3) return;
-  morphBackdropHeight = Math.max(fromHeight, toHeight);
-  resize(true);
-  const duration = state.busy ? 200 : 420;
-  const easing = state.busy ? easeOut : springSoft;
+  if (!moving() || !fromHeight || (Math.abs(toHeight - fromHeight) < 3 && Math.abs(toWidth - fromWidth) < 3)) return;
+  material.setMorphing(true);
+  const duration = state.busy ? 180 : 240;
+  const easing = easeOut;
   const motion = card.animate(
-    [{ height: `${fromHeight}px` }, { height: `${toHeight}px` }],
+    [{ width: `${fromWidth}px`, height: `${fromHeight}px` }, { width: `${toWidth}px`, height: `${toHeight}px` }],
     { duration, easing, fill: 'backwards' },
   );
   heightMotion = motion;
+  // Stream live animated geometry to GNOME's GPU live blur every frame (backpressure-coalesced in main.cjs).
+  const tickLiveBlur = () => {
+    morphRaf = 0;
+    if (heightMotion !== motion || panelMoving) return;
+    const geometry = material.measure();
+    if (geometry.length) {
+      const ipcShapes = geometry.map(({ x, y, width, height: h, radius }) => ({ x, y, width, height: h, radius }));
+      api.liveRect(ipcShapes);
+    }
+    morphRaf = requestAnimationFrame(tickLiveBlur);
+  };
+  morphRaf = requestAnimationFrame(tickLiveBlur);
   motion.onfinish = () => {
     if (heightMotion !== motion) return;
     stopHeightMotion();
@@ -881,6 +892,7 @@ function updateDock() {
 }
 
 function render(scroll = false) {
+  const fromWidth = card.offsetWidth;
   const fromHeight = card.offsetHeight;
   stopHeightMotion();
   const oldScroll = body.scrollTop;
@@ -916,12 +928,12 @@ function render(scroll = false) {
       bodyMotion?.cancel();
       bodyMotion = body.animate(
         [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
-        { duration: 220, easing: easeOut },
+        { duration: 200, easing: easeOut },
       );
     }
-    morphCard(fromHeight);
+    morphCard(fromWidth, fromHeight);
   } else if (inCard && fromHeight) {
-    morphCard(fromHeight);
+    morphCard(fromWidth, fromHeight);
   }
 
   resize();
@@ -1107,31 +1119,12 @@ peekHandle.addEventListener('pointermove', event => {
 peekHandle.addEventListener('pointerup', () => { peekDragStartY = null; });
 peekHandle.addEventListener('pointercancel', () => { peekDragStartY = null; });
 
-// Stage 3 free-floating window dragging on top header drag-region
+// Stage 3 native Mutter free-floating window drag on top header drag-region
 dragRegion.addEventListener('pointerdown', event => {
   if (event.button !== 0 || headerPill.contains(event.target)) return;
   event.preventDefault();
-  dragging = true;
-  card.classList.add('is-dragging');
-  dragRegion.setPointerCapture(event.pointerId);
   api.dragStart();
 });
-dragRegion.addEventListener('pointermove', () => {
-  if (!dragging || dragRaf) return;
-  dragRaf = requestAnimationFrame(() => {
-    dragRaf = 0;
-    if (dragging) api.dragMove();
-  });
-});
-const finishDrag = () => {
-  if (!dragging) return;
-  dragging = false;
-  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
-  card.classList.remove('is-dragging');
-  api.dragEnd();
-};
-dragRegion.addEventListener('pointerup', finishDrag);
-dragRegion.addEventListener('pointercancel', finishDrag);
 
 // Top header buttons
 cardClose.addEventListener('click', () => {
@@ -1261,7 +1254,7 @@ api.onReveal(async () => {
 api.onDismiss(() => {
   revealRequest++;
   panelMoving = true;
-  finishDrag();
+  stopHeightMotion();
   panel.classList.add('is-away');
   resize(true);
 });
