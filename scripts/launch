@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+runtime="$project_dir/node_modules/electron/dist"
+if [[ ! -x "$runtime/electron" ]]; then
+  printf 'Run npm ci and npm run setup in %s first.\n' "$project_dir" >&2
+  exit 1
+fi
+
+# On Ubuntu with restricted user namespaces, Electron needs a system sandbox
+# helper. Chromium gives the bundled file precedence and splits helper paths
+# at whitespace, so use the already installed helper at a path without spaces.
+if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true) == 1 ]]; then
+  helper=${CHROME_DEVEL_SANDBOX:-/opt/microsoft/msedge/msedge-sandbox}
+  if [[ "$helper" == /* && "$helper" != *[[:space:]]* && -x "$helper" && $(stat -Lc '%u:%a' -- "$helper") == 0:4755 ]]; then
+    bundled="$runtime/chrome-sandbox"
+    if [[ -e "$bundled" || -L "$bundled" ]]; then
+      mv -fT -- "$bundled" "$runtime/chrome-sandbox.prism-original" || [[ ! -e "$bundled" && ! -L "$bundled" ]]
+    fi
+    export CHROME_DEVEL_SANDBOX="$helper"
+  fi
+fi
+
+export PATH="$HOME/.local/bin:/usr/lib/chatgpt/resources:$PATH"
+exec "$runtime/electron" --ozone-platform=x11 "$project_dir" "$@"

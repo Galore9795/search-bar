@@ -1,0 +1,13 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const channels = ['resize', 'hide', 'settings', 'save-settings', 'projects', 'pick-folder', 'project-context', 'search', 'read', 'open', 'copy', 'stop', 'ask', 'reset-chat', 'notes', 'save-notes'];
+const requests = Object.fromEntries(channels.map(name => [name, (...args) => ipcRenderer.invoke(name, ...args)]));
+contextBridge.exposeInMainWorld('prism', {
+  ...requests,
+  onSummon: handler => ipcRenderer.on('summon', (_event, height, backdrop) => handler(height, backdrop)),
+  onBackdrop: handler => ipcRenderer.on('backdrop', (_event, backdrop) => handler(backdrop)),
+  onLiveBlur: handler => ipcRenderer.on('live-blur', (_event, cards) => handler(cards)),
+  onReveal: handler => ipcRenderer.on('reveal', () => handler()),
+  onDismiss: handler => ipcRenderer.on('dismiss', () => handler()),
+  onAnswer: handler => ipcRenderer.on('answer', (_event, id, answer) => handler(id, answer)),
+});

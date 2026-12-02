@@ -1,0 +1,23 @@
+{
+  "name": "prism-alt-space",
+  "productName": "Prism",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop search and AI for GNOME",
+  "main": "src/main.cjs",
+  "scripts": {
+    "setup": "install-electron",
+    "start": "./scripts/launch",
+    "shortcut:install": "/usr/bin/python3 scripts/desktop.py install",
+    "shortcut:remove": "/usr/bin/python3 scripts/desktop.py remove"
+  },
+  "dependencies": {
+    "dompurify": "3.5.0",
+    "electron": "45.5.0",
+    "lucide": "1.85.0",
+    "marked": "18.4.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}
