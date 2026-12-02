@@ -61,6 +61,8 @@ let liveBlurInFlight = false;
 let liveBlurQueued = null;
 let currentLiveCards = [];
 let customPosition = null;
+let customWindowSize = null;
+let cornerResizing = false;
 let moveBackdropTimer;
 const leaveDuration = 150;
 
@@ -78,12 +80,13 @@ else {
 }
 
 function defaultBounds(height) {
-  const width = Math.min(500, area.width - 16);
+  const width = customWindowSize?.width || Math.min(500, area.width - 16);
+  const targetHeight = customWindowSize?.height || height;
   return {
     x: Math.round(area.x + (area.width - width) / 2),
     y: Math.round(area.y + Math.min(54, area.height * 0.055)),
-    width,
-    height: Math.min(height, Math.max(128, Math.round(area.height * 0.88))),
+    width: Math.min(width, area.width - 16),
+    height: Math.min(targetHeight, Math.max(128, Math.round(area.height * 0.94))),
   };
 }
 
@@ -102,12 +105,17 @@ function sanitizeShapes(surfaces) {
 }
 
 function layout(surfaces, liveCount = 0) {
-  const box = bounds(windowHeight);
-  const current = win.getBounds();
-  // Never fight native Mutter window position while visible unless dimensions actually changed.
-  const needResize = current.width !== box.width || current.height !== box.height;
-  const needMove = !win.isVisible() && (current.x !== box.x || current.y !== box.y);
-  if (needResize || needMove) win.setBounds(box);
+  if (!cornerResizing) {
+    const box = bounds(windowHeight);
+    const current = win.getBounds();
+    // Never fight native Mutter window position while visible unless dimensions actually changed.
+    const needResize = current.width !== box.width || current.height !== box.height;
+    const needMove = !win.isVisible() && (current.x !== box.x || current.y !== box.y);
+    if (needResize || needMove) {
+      win.setBounds(win.isVisible() ? { x: current.x, y: current.y, width: box.width, height: box.height } : box);
+    }
+  }
+  const box = win.getBounds();
   const inset = box.width <= 440 ? 16 : 36;
   const cards = surfaces?.length
     ? surfaces
@@ -145,14 +153,22 @@ function applyInputShape() {
   shapeTimer = setTimeout(() => {
     if (win.isDestroyed() || leaving) return;
     const window = win.getNativeWindowHandle().readUInt32LE();
+    nativeSend({ action: 'no_shadow', window });
     nativeSend({ action: 'shape', window, rects: inputShape });
   }, 24);
+}
+
+function disableWindowShadow() {
+  if (!win || win.isDestroyed()) return;
+  nativeSend({ action: 'no_shadow', window: win.getNativeWindowHandle().readUInt32LE() });
 }
 
 function pinAllWorkspaces() {
   if (!win || win.isDestroyed() || !win.isVisible()) return;
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  nativeSend({ action: 'sticky', window: win.getNativeWindowHandle().readUInt32LE() });
+  const window = win.getNativeWindowHandle().readUInt32LE();
+  nativeSend({ action: 'no_shadow', window });
+  nativeSend({ action: 'sticky', window });
 }
 
 function schedulePinWorkspaces() {
@@ -176,6 +192,8 @@ function dismiss() {
   leaveTimer = setTimeout(() => {
     leaving = false;
     customPosition = null;
+    customWindowSize = null;
+    cornerResizing = false;
     if (!win.isDestroyed()) win.hide();
   }, leaveDuration);
 }
@@ -411,6 +429,8 @@ async function show() {
     displayScale = display.scaleFactor || 1;
     expanded = false;
     customPosition = null;
+    customWindowSize = null;
+    cornerResizing = false;
     const maxHeight = Math.max(200, Math.min(600, Math.floor(area.height * 0.80) - topPad - bottomPad));
     windowHeight = maxHeight + topPad + bottomPad;
     layout();
@@ -421,6 +441,7 @@ async function show() {
     win.webContents.send('summon', maxHeight, sample);
     reveal = true;
   }
+  disableWindowShadow();
   win.show();
   if (!win.isFocused()) win.focus();
   if (reveal) win.webContents.send('reveal');
@@ -526,6 +547,7 @@ async function start() {
     const position = bounds(compactHeight);
     const [x, y] = win.getPosition();
     if (x !== position.x || y !== position.y) win.setPosition(position.x, position.y);
+    disableWindowShadow();
     applyInputShape();
     schedulePinWorkspaces();
   });
@@ -563,6 +585,8 @@ async function start() {
     clearTimeout(moveBackdropTimer);
     leaving = false;
     customPosition = null;
+    customWindowSize = null;
+    cornerResizing = false;
   });
   win.on('closed', () => { stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(shapeTimer); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); clearTimeout(moveBackdropTimer); nativeWindow?.stdin.end(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -582,7 +606,7 @@ async function start() {
     nativeSend({ action: 'start_move', window });
   });
 
-  // Lightweight live blur geometry stream during morph animations (zero XShape churn, backpressure-coalesced).
+  // Lightweight live blur geometry stream during morph/corner-resize animations (zero XShape churn, backpressure-coalesced).
   ipcMain.on('live-rect', (event, surfaces) => {
     if (!validSender(event) || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
     const shapes = sanitizeShapes(surfaces);
@@ -591,9 +615,55 @@ async function start() {
     syncLiveBlur(true);
   });
 
+  // Expand transparent canvas once right on bottom-right corner drag start so the card resizes at full monitor Hz with 0 WM stalls.
+  on('corner-resize-start', () => {
+    if (!win || win.isDestroyed() || !win.isVisible() || leaving) return null;
+    cornerResizing = true;
+    const current = win.getBounds();
+    const display = screen.getDisplayNearestPoint({ x: current.x + 120, y: current.y + 80 });
+    if (display) {
+      area = display.workArea;
+      displayScale = display.scaleFactor || 1;
+    }
+    const maxWinW = Math.max(current.width, Math.min(area.x + area.width - current.x + 28, Math.round(area.width * 0.92)));
+    const maxWinH = Math.max(current.height, Math.min(area.y + area.height - current.y + 36, Math.round(area.height * 0.94)));
+    if (maxWinW !== current.width || maxWinH !== current.height) {
+      win.setBounds({ x: current.x, y: current.y, width: maxWinW, height: maxWinH });
+    }
+    return {
+      maxCardWidth: Math.max(340, maxWinW - 72),
+      maxCardHeight: Math.max(260, maxWinH - topPad - bottomPad),
+    };
+  });
+
+  on('corner-resize-end', spec => {
+    cornerResizing = false;
+    if (!win || win.isDestroyed() || !win.isVisible() || leaving) return;
+    const current = win.getBounds();
+    if (!spec || !Number.isFinite(spec.width) || !Number.isFinite(spec.height)) {
+      customWindowSize = null;
+      return;
+    }
+    const padX = 36;
+    const nextWinW = Math.min(area.width - 16, Math.max(500, Math.round(spec.width) + padX * 2));
+    const nextWinH = Math.min(Math.round(area.height * 0.94), Math.max(windowHeight, Math.round(spec.height) + topPad + bottomPad));
+    const centeredLeft = Math.round((nextWinW - Math.round(spec.width)) / 2);
+    const shiftX = Math.round((spec.leftOffset || centeredLeft) - centeredLeft);
+    const nextX = current.x + shiftX;
+    customWindowSize = { width: nextWinW, height: nextWinH };
+    customPosition = { x: nextX, y: current.y };
+    win.setBounds({ x: nextX, y: current.y, width: nextWinW, height: nextWinH });
+    disableWindowShadow();
+    if (!liveBlurCards.length) {
+      backdropStaticCount = 0;
+      scheduleLiveBackdrop(30, true);
+    }
+  });
+
   on('resize', (_height, nextExpanded, surfaces, liveCount) => {
     const wasExpanded = expanded;
     expanded = nextExpanded === true;
+    if (!expanded && customWindowSize) customWindowSize = null;
     const shapes = sanitizeShapes(surfaces);
     layout(shapes, Number.isInteger(liveCount) && liveCount >= 0 ? Math.min(liveCount, shapes.length) : 0);
     if (expanded !== wasExpanded && win.isVisible() && !leaving) {

@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('prism', {
   ...requests,
   dragStart: () => ipcRenderer.send('drag-start'),
   liveRect: surfaces => ipcRenderer.send('live-rect', surfaces),
+  cornerResizeStart: () => ipcRenderer.invoke('corner-resize-start'),
+  cornerResizeEnd: spec => ipcRenderer.invoke('corner-resize-end', spec),
   onSummon: handler => ipcRenderer.on('summon', (_event, height, backdrop) => handler(height, backdrop)),
   onBackdrop: handler => ipcRenderer.on('backdrop', (_event, backdrop) => handler(backdrop)),
   onLiveBlur: handler => ipcRenderer.on('live-blur', (_event, cards) => handler(cards)),

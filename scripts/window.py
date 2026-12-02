@@ -44,6 +44,11 @@ xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctype
 xlib.XSendEvent.restype = ctypes.c_int
 xlib.XFlush.argtypes = [ctypes.c_void_p]
 xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+xlib.XChangeProperty.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+    ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int,
+]
+xlib.XChangeProperty.restype = ctypes.c_int
 xlib.XUngrabPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 xlib.XQueryPointer.argtypes = [
     ctypes.c_void_p, ctypes.c_ulong,
@@ -128,6 +133,18 @@ def click_region(window, values):
     shape_set = 0
     unsorted = 0
     xext.XShapeCombineRectangles(display, window, shape_input, 0, 0, rects, len(rects), shape_set, unsorted)
+    xlib.XFlush(display)
+
+
+def no_shadow(window):
+    if not display:
+        return
+    # Tell Mutter this frameless ARGB utility window draws its own shadow (1px on the 44px transparent bottom margin).
+    atom = xlib.XInternAtom(display, b'_GTK_FRAME_EXTENTS', 0)
+    cardinal = xlib.XInternAtom(display, b'CARDINAL', 0)
+    extents = (ctypes.c_long * 4)(0, 0, 0, 1)
+    prop_mode_replace = 0
+    xlib.XChangeProperty(display, int(window), atom, cardinal, 32, prop_mode_replace, ctypes.byref(extents), 4)
     xlib.XFlush(display)
 
 
@@ -223,6 +240,8 @@ try:
             click_region(item['window'], item['rects'])
         elif item['action'] == 'sticky':
             pin_all_workspaces(item['window'])
+        elif item['action'] == 'no_shadow':
+            no_shadow(item['window'])
         elif item['action'] == 'start_move':
             start_move(item['window'])
         elif item['action'] == 'fullscreen':
