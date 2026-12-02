@@ -16,7 +16,7 @@ const helper = path.join(__dirname, '../scripts/desktop.py');
 const run = promisify(execFile);
 const topPad = 20;
 const bottomPad = 44;
-const composerHeight = 60;
+const composerHeight = 64;
 const compactHeight = composerHeight + topPad + bottomPad;
 let win;
 let area;
@@ -41,8 +41,6 @@ let shapeTimer;
 let focusTimer;
 let focusGeneration = 0;
 let focusPending = false;
-// The window keeps one height per summon. The panel grows and shrinks inside it and the
-// X input shape follows the drawn surfaces, so expanding never resizes the native window.
 let windowHeight = compactHeight;
 let leaving = false;
 let leaveTimer;
@@ -60,6 +58,9 @@ let liveBlurGeneration = 0;
 let liveBlurRequested = false;
 let liveBlurTimer;
 let currentLiveCards = [];
+let lastSurfaces = [];
+let customPosition = null;
+let dragState = null;
 const leaveDuration = 150;
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
@@ -75,12 +76,35 @@ else {
   app.on('window-all-closed', () => app.quit());
 }
 
-function bounds(height) {
-  const width = Math.min(640, area.width - 16);
+function defaultBounds(height) {
+  const width = Math.min(500, area.width - 16);
   return {
     x: Math.round(area.x + (area.width - width) / 2),
-    y: Math.round(area.y + Math.min(130, area.height * 0.13)),
-    width, height: Math.min(height, Math.max(124, Math.round(area.height * 0.84))),
+    y: Math.round(area.y + Math.min(54, area.height * 0.055)),
+    width,
+    height: Math.min(height, Math.max(128, Math.round(area.height * 0.88))),
+  };
+}
+
+function bounds(height) {
+  const base = defaultBounds(height);
+  if (customPosition) {
+    return { ...base, x: customPosition.x, y: customPosition.y };
+  }
+  return base;
+}
+
+function clampPosition(x, y) {
+  const box = win.getBounds();
+  const primary = lastSurfaces[0] || { x: 36, y: topPad, width: box.width - 72, height: composerHeight };
+  const margin = 8;
+  const minX = area.x + margin - primary.x;
+  const maxX = area.x + area.width - margin - (primary.x + primary.width);
+  const minY = area.y + margin - primary.y;
+  const maxY = area.y + area.height - margin - (primary.y + primary.height);
+  return {
+    x: Math.round(Math.min(Math.max(x, minX), Math.max(minX, maxX))),
+    y: Math.round(Math.min(Math.max(y, minY), Math.max(minY, maxY))),
   };
 }
 
@@ -88,10 +112,12 @@ function layout(surfaces, liveCount = 0) {
   const box = bounds(windowHeight);
   const current = win.getBounds();
   if (['x', 'y', 'width', 'height'].some(key => current[key] !== box[key])) win.setBounds(box);
-  const inset = box.width <= 480 ? 16 : 36;
-  const cards = surfaces?.length ? surfaces : [{ x: inset, y: topPad, width: box.width - 2 * inset, height: composerHeight, radius: Math.round(composerHeight / 2) }];
+  const inset = box.width <= 440 ? 16 : 36;
+  const cards = surfaces?.length
+    ? surfaces
+    : [{ x: inset, y: topPad, width: box.width - 2 * inset, height: composerHeight, radius: Math.round(composerHeight / 2) }];
+  lastSurfaces = cards;
   currentLiveCards = cards.slice(0, liveCount);
-  // Match both rounded surfaces in X11 physical pixels (DIP * scaleFactor) so edge controls remain clickable under display/text scaling.
   const scale = displayScale || 1;
   const shape = [];
   for (const { x: dipX, y: dipTop, width: dipWidth, height: dipHeight, radius: dipRadius } of cards) {
@@ -100,7 +126,7 @@ function layout(surfaces, liveCount = 0) {
     const cardWidth = Math.ceil((dipX + dipWidth) * scale) - x;
     const cardHeight = Math.ceil((dipTop + dipHeight) * scale) - top;
     const rounded = Math.round(dipRadius * scale);
-    const radius = Math.min(rounded, Math.floor(cardHeight / 2));
+    const radius = Math.min(rounded, Math.floor(cardHeight / 2), Math.floor(cardWidth / 2));
     for (let y = 0; y < radius; y += 3) {
       const trim = Math.max(0, Math.floor(radius - Math.sqrt(radius ** 2 - (radius - y - .5) ** 2)) - 1);
       const width = cardWidth - 2 * trim;
@@ -110,7 +136,6 @@ function layout(surfaces, liveCount = 0) {
     }
     if (cardHeight > 2 * radius) shape.push({ x, y: top + radius, width: cardWidth, height: cardHeight - 2 * radius });
   }
-  // Clip input only. Clipping the drawn window uses an integer mask and leaves stair steps at the glass rim.
   inputShape = shape.filter(rect => rect.width > 0 && rect.height > 0);
   applyInputShape();
   if (win.isVisible() && !leaving) syncLiveBlur(true);
@@ -123,7 +148,6 @@ function nativeSend(message) {
 function applyInputShape() {
   clearTimeout(shapeTimer);
   shapeTimer = setTimeout(() => {
-    // The shape survives unmapping, so it can be prepared before the window appears.
     if (win.isDestroyed() || leaving) return;
     const window = win.getNativeWindowHandle().readUInt32LE();
     nativeSend({ action: 'shape', window, rects: inputShape });
@@ -139,24 +163,24 @@ function pinAllWorkspaces() {
 function schedulePinWorkspaces() {
   pinAllWorkspaces();
   clearTimeout(pinTimer);
-  // Re-pin after Mutter finishes mapping the window, matching CrossPet's 150ms follow-up.
   pinTimer = setTimeout(pinAllWorkspaces, 150);
 }
 
 function dismiss() {
   if (!win || win.isDestroyed() || !win.isVisible() || leaving) return;
   leaving = true;
+  dragState = null;
   stopFocusCheck();
   stopLiveBackdrop();
   syncLiveBlur(false);
   clearTimeout(shapeTimer);
   clearTimeout(pinTimer);
   clearTimeout(liveBlurTimer);
-  // Let clicks reach the desktop while the panel fades out.
   nativeSend({ action: 'shape', window: win.getNativeWindowHandle().readUInt32LE(), rects: [] });
   win.webContents.send('dismiss');
   leaveTimer = setTimeout(() => {
     leaving = false;
+    customPosition = null;
     if (!win.isDestroyed()) win.hide();
   }, leaveDuration);
 }
@@ -192,15 +216,13 @@ function syncLiveBlur(visible) {
   }
   if (!nativeWindow || !liveBlurSupported || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
   const box = win.getBounds();
-  // Send CSS DIP geometry + window DIP dimensions so GNOME Shell self-calibrates
-  // against Mutter's live frame_rect across any monitor aspect ratio or mixed-DPI setup.
   const surfaces = currentLiveCards.map((card, index) => ({
     x: card.x,
     y: card.y,
     width: card.width,
     height: card.height,
     radius: card.radius,
-    blur: index === 0 ? 26 : 34,
+    blur: index === 0 ? (expanded ? 34 : 28) : 24,
   }));
   liveBlurRequested = true;
   nativeSend({
@@ -239,7 +261,7 @@ function requestLiveBackdrop(reset = false) {
   if (!process.env.DBUS_SESSION_BUS_ADDRESS) return;
   const scale = displayScale || 1;
   const box = win.getBounds();
-  const activeHeight = expanded ? windowHeight : compactHeight;
+  const activeHeight = expanded ? windowHeight : compactHeight + 56;
   const winX = Math.round(box.x * scale);
   const winY = Math.round(box.y * scale);
   const winW = Math.round(box.width * scale);
@@ -364,14 +386,15 @@ async function background(box, maxHeight) {
 
 async function show() {
   if (showing) return;
-  // A second press during the fade-out reverses it from where it is.
   let reveal = cancelDismiss();
   if (!win.isVisible()) {
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     area = display.workArea;
     displayScale = display.scaleFactor || 1;
     expanded = false;
-    const maxHeight = Math.max(162, Math.min(600, Math.floor(area.height * 0.80) - topPad - bottomPad));
+    customPosition = null;
+    dragState = null;
+    const maxHeight = Math.max(200, Math.min(600, Math.floor(area.height * 0.80) - topPad - bottomPad));
     windowHeight = maxHeight + topPad + bottomPad;
     layout();
     showing = true;
@@ -389,7 +412,6 @@ async function show() {
   backdropStaticCount = 0;
   syncLiveBlur(true);
   clearTimeout(liveBlurTimer);
-  // Follow-up sync once Mutter finishes mapping Prism's MetaWindowActor.
   liveBlurTimer = setTimeout(() => {
     if (win && !win.isDestroyed() && win.isVisible() && !leaving) syncLiveBlur(true);
   }, 70);
@@ -450,6 +472,20 @@ function projectItem(projectPath, known) {
   return known.projects.find(project => project.path === projectPath);
 }
 
+async function launchDesktopCandidates(desktopIds, fallbackUrl) {
+  for (const id of desktopIds) {
+    try {
+      await run(python, [helper, 'launch', id], { timeout: 8000 });
+      return true;
+    } catch { /* Try next candidate. */ }
+  }
+  if (fallbackUrl && safeWeb(fallbackUrl)) {
+    await shell.openExternal(safeWeb(fallbackUrl));
+    return true;
+  }
+  return false;
+}
+
 async function start() {
   prefsFile = path.join(app.getPath('userData'), 'settings.json');
   notesFile = path.join(app.getPath('userData'), 'notes.md');
@@ -481,21 +517,69 @@ async function start() {
     else checkFocus();
   });
   win.on('focus', stopFocusCheck);
-  win.on('hide', () => { stopFocusCheck(); stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); leaving = false; });
+  win.on('hide', () => {
+    stopFocusCheck();
+    stopLiveBackdrop();
+    syncLiveBlur(false);
+    clearTimeout(leaveTimer);
+    clearTimeout(pinTimer);
+    clearTimeout(liveBlurTimer);
+    leaving = false;
+    dragState = null;
+    customPosition = null;
+  });
   win.on('closed', () => { stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(shapeTimer); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); nativeWindow?.stdin.end(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   win.webContents.session.setPermissionCheckHandler(() => false);
 
+  const validSender = event => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame;
   const on = (channel, handle) => ipcMain.handle(channel, (event, ...args) => {
-    if (event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame) return handle(...args);
+    if (validSender(event)) return handle(...args);
   });
+
+  // Smooth free-floating window drag using main-process cursor DIP coordinates.
+  ipcMain.on('drag-start', event => {
+    if (!validSender(event) || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
+    const cursor = screen.getCursorScreenPoint();
+    const [winX, winY] = win.getPosition();
+    dragState = { cursorX: cursor.x, cursorY: cursor.y, winX, winY };
+  });
+  ipcMain.on('drag-move', event => {
+    if (!validSender(event) || !dragState || !win || win.isDestroyed() || !win.isVisible() || leaving) return;
+    const cursor = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursor);
+    if (display) {
+      area = display.workArea;
+      displayScale = display.scaleFactor || 1;
+    }
+    const next = clampPosition(
+      dragState.winX + (cursor.x - dragState.cursorX),
+      dragState.winY + (cursor.y - dragState.cursorY),
+    );
+    customPosition = next;
+    win.setPosition(next.x, next.y);
+  });
+  ipcMain.on('drag-end', event => {
+    if (!validSender(event) || !dragState) return;
+    dragState = null;
+    if (win && !win.isDestroyed() && win.isVisible() && !leaving) {
+      const [x, y] = win.getPosition();
+      customPosition = { x, y };
+      if (!liveBlurCards.length) {
+        backdropStaticCount = 0;
+        scheduleLiveBackdrop(30, true);
+      }
+    }
+  });
+
   on('resize', (_height, nextExpanded, surfaces, liveCount) => {
     const wasExpanded = expanded;
     expanded = nextExpanded === true;
     const shapes = (Array.isArray(surfaces) ? surfaces : []).slice(0, 2).filter(rect => rect &&
-      ['x', 'y', 'width', 'height', 'radius'].every(key => Number.isInteger(rect[key]) && rect[key] >= 0 && rect[key] < 4000) && rect.radius <= 48);
+      ['x', 'y', 'width', 'height', 'radius'].every(key => Number.isInteger(rect[key]) && rect[key] >= 0 && rect[key] < 4000) && rect.radius <= 64)
+      .map(({ x, y, width, height, radius }) => ({ x, y, width, height, radius }));
     layout(shapes, Number.isInteger(liveCount) && liveCount >= 0 ? Math.min(liveCount, shapes.length) : 0);
     if (expanded !== wasExpanded && win.isVisible() && !leaving) {
       backdropStaticCount = 0;
@@ -559,6 +643,14 @@ async function start() {
       const error = await shell.openPath(value);
       if (error) throw new Error(error);
     }
+  });
+  on('open-model-app', async () => {
+    const isDeepSeek = prefs.provider === 'deepseek';
+    const launched = isDeepSeek
+      ? await launchDesktopCandidates(['dsh-desktop-next.desktop', 'dsh.desktop'], 'https://chat.deepseek.com')
+      : await launchDesktopCandidates(['chatgpt.desktop'], 'https://chatgpt.com');
+    if (launched) dismiss();
+    return launched;
   });
   on('copy', value => { if (typeof value === 'string') clipboard.writeText(value.slice(0, 250_000)); });
   const readNotes = () => fs.readFile(notesFile, 'utf8').catch(error => {

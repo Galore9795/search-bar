@@ -13,35 +13,68 @@
   <script defer src="ui.js"></script>
 </head>
 <body>
-  <main class="glass is-away" id="prism" aria-label="Prism 搜索与对话">
-    <form class="composer" id="composer" autocomplete="off">
+  <main class="stage is-away" id="prism" data-stage="compact" aria-label="Prism 搜索与对话">
+    <section class="card" id="card">
       <div class="material" aria-hidden="true"><canvas></canvas></div>
-      <div class="prism-mark" aria-hidden="true"><i data-lucide="search"></i></div>
-      <input id="query" type="text" aria-label="输入查询或问题" placeholder="搜索文件，或问点什么…" spellcheck="false" maxlength="16000" autofocus>
-      <button class="icon-button composer-clear" id="clear" type="button" aria-label="清空输入" hidden><i data-lucide="x"></i></button>
-      <button class="icon-button composer-send" id="send" type="submit" aria-label="发送消息" hidden><i data-lucide="arrow-up"></i></button>
-      <button class="icon-button expand-button" id="expand" type="button" aria-expanded="false" aria-controls="expanded" aria-label="展开搜索栏"><i data-lucide="chevron-down"></i></button>
-    </form>
-    <section id="expanded" class="expanded" hidden>
-      <div class="material" aria-hidden="true"><canvas></canvas></div>
-      <div class="toolbar">
-        <div class="segments" aria-label="选择模式">
-          <button type="button" class="segment" id="chat" aria-pressed="true"><span>对话</span></button>
-          <button type="button" class="segment" id="files" aria-pressed="false"><span>文件</span></button>
+
+      <!-- Stage 3: Floating top header (center area drags the floating window) -->
+      <header class="card-header" id="card-header" hidden>
+        <button class="glass-circle" id="card-close" type="button" aria-label="关闭"><i data-lucide="x"></i></button>
+        <div class="drag-region" id="drag-region" title="按住拖动窗口">
+          <button class="header-pill" id="header-pill" type="button" hidden><span id="header-pill-text"></span></button>
         </div>
-        <div class="tools">
-          <button class="chip scope" id="scope" type="button" title="选择项目作为引用来源"><span id="scope-name">项目来源</span><i data-lucide="chevron-down"></i></button>
-          <button class="icon-button new-chat" id="new" type="button" aria-label="新对话" title="新对话" hidden><i data-lucide="square-pen"></i></button>
-          <button class="icon-button" id="notes" type="button" aria-label="记事本" title="记事本"><i data-lucide="notebook-pen"></i></button>
-          <button class="icon-button" id="settings" type="button" aria-label="模型设置" title="模型设置"><i data-lucide="settings-2"></i></button>
-        </div>
+        <button class="glass-circle model-launch" id="model-launch" type="button" aria-label="打开 ChatGPT" title="打开 ChatGPT"></button>
+      </header>
+
+      <!-- Stage 2: Compact Peek Summary Bubble -->
+      <div class="peek-view" id="peek-view" hidden>
+        <div class="peek-content" id="peek-content" role="button" tabindex="0" aria-label="展开完整回复"></div>
+        <button class="peek-handle" id="peek-handle" type="button" aria-label="展开完整卡片"><span></span></button>
       </div>
-      <div id="body" class="surface" tabindex="-1"></div>
-      <div class="footer">
-        <button class="model" id="model" type="button" aria-label="切换模型"><span id="model-name">Codex · Luna</span><span id="model-detail" class="model-detail">Max · 1.5×</span></button>
-        <div id="hint" class="hint" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd><span>选择</span><kbd>↵</kbd><span>确认</span></div>
+
+      <!-- Stage 3: Scrollable content surface with top/bottom glass fade masks -->
+      <div class="card-body" id="body" tabindex="-1" hidden></div>
+
+      <!-- Floating glass tools popover above bottom dock -->
+      <div class="plus-menu" id="plus-menu" role="menu" aria-label="工具与模式" hidden>
+        <div class="plus-items">
+          <button class="plus-item" id="menu-chat" type="button" role="menuitem"><i data-lucide="message-square"></i><span>对话模式</span><span class="plus-badge" id="badge-chat" hidden>当前</span></button>
+          <button class="plus-item" id="menu-files" type="button" role="menuitem"><i data-lucide="folder-search"></i><span>本地文件</span><span class="plus-badge" id="badge-files" hidden>当前</span></button>
+          <button class="plus-item" id="menu-scope" type="button" role="menuitem"><i data-lucide="folder-git-2"></i><span id="menu-scope-name">项目来源</span><span class="plus-badge" id="badge-scope" hidden>已选</span></button>
+          <button class="plus-item" id="menu-presets" type="button" role="menuitem"><i data-lucide="sparkles"></i><span>快捷提示词</span></button>
+          <button class="plus-item" id="menu-notes" type="button" role="menuitem"><i data-lucide="notebook-pen"></i><span>本机记事本</span></button>
+          <button class="plus-item" id="menu-new" type="button" role="menuitem" hidden><i data-lucide="square-pen"></i><span>新对话</span></button>
+        </div>
+        <div class="plus-divider"></div>
+        <button class="plus-model" id="menu-model" type="button" role="menuitem">
+          <span class="model-dot" aria-hidden="true"></span>
+          <span class="plus-model-text"><strong id="model-name">Codex · Luna</strong><small id="model-detail">Max · 1.5×</small></span>
+          <i data-lucide="chevron-right"></i>
+        </button>
+      </div>
+
+      <!-- Dock wrapper: acts as the whole pill in Stage 1, floats over bottom glass in Stage 3 -->
+      <div class="card-dock" id="card-dock">
+        <div class="dock-refs" id="dock-refs" hidden></div>
+        <form class="composer" id="composer" autocomplete="off">
+          <button class="glass-circle dock-plus" id="plus" type="button" aria-label="工具与模式" aria-expanded="false" aria-controls="plus-menu" hidden><i data-lucide="plus"></i></button>
+          <div class="input-shell">
+            <input id="query" type="text" aria-label="输入查询或问题" placeholder="Ask Prism" spellcheck="false" maxlength="16000" autofocus>
+            <span class="compact-suffix" id="compact-suffix" aria-hidden="true">— Ask Prism</span>
+            <button class="inline-clear" id="clear" type="button" aria-label="清空输入" hidden><i data-lucide="x"></i></button>
+          </div>
+          <button class="glass-circle dock-action" id="send" type="submit" aria-label="发送消息" hidden><i data-lucide="arrow-up"></i></button>
+        </form>
       </div>
     </section>
+
+    <!-- Stage 1: Detached translucent action chip below the compact pill (like "Show Results") -->
+    <button class="action-chip" id="action-chip" type="button" hidden>
+      <div class="material" aria-hidden="true"><canvas></canvas></div>
+      <span class="action-chip-icon" aria-hidden="true"><i data-lucide="layout-grid"></i></span>
+      <span class="action-chip-label" id="action-chip-label">Show Results</span>
+    </button>
+
     <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
   </main>
 </body>
