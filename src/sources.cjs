@@ -8,6 +8,8 @@ const indexes = new Map();
 const ignored = ['.git', '.venv*', 'node_modules', '__pycache__', '.cache', '.codex', '.ssh', '.env*', 'credentials*', 'secrets*', '*.pem', '*.key', '*.p12'];
 const filters = ignored.flatMap(name => ['-g', `!${name}`, '-g', `!**/${name}/**`]);
 const textTypes = new Set(['.md', '.markdown', '.txt', '.log', '.json', '.jsonl', '.csv', '.tsv', '.yaml', '.yml', '.toml', '.rst', '.html', '.py', '.js', '.cjs', '.mjs', '.ts', '.sh', '.css', '.xml', '.ipynb', '.cpp', '.h']);
+const projectWords = new Intl.Segmenter('zh', { granularity: 'word' });
+const commonWords = new Set(['这个', '那个', '就是', '什么', '一下', '刚才', '怎么', '哪些', '可以', '补全', '继续', '告诉', 'the', 'and', 'how', 'what', 'this', 'that']);
 
 async function children(directory) {
   return (await fs.readdir(directory, { withFileTypes: true }).catch(() => [])).filter(entry => !entry.name.startsWith('.'));
@@ -136,6 +138,44 @@ async function loadText(item, maxBytes = 24_000) {
   }
 }
 
+async function projectMatches(project, query) {
+  const text = query.toLowerCase();
+  const phrases = (text.match(/\p{Script=Han}{2,10}/gu) || []).map(phrase => phrase.replace(/^(?:把|将|对|给)/, ''));
+  const words = [...projectWords.segment(text)].map(({ segment }) => segment);
+  const terms = [...new Set([...words, ...phrases].filter(word =>
+    (/^[a-z][a-z0-9]{2,}$/u.test(word) || /^\p{Script=Han}{2,10}$/u.test(word)) && !commonWords.has(word),
+  ))].slice(0, 18);
+  if (!terms.length) return [];
+
+  const files = await lines('rg', [
+    '--files-with-matches', '-0', '-i', '-F', '--no-ignore', ...filters,
+    '-g', '*.md', '-g', '*.markdown', '-g', '*.rst', '--max-filesize', '256K', '--max-depth', '10',
+    ...terms.flatMap(term => ['-e', term]), '--', project.path,
+  ], { limit: 160, seconds: 2, separator: '\0' });
+  const candidates = (await Promise.all(files.map(async file => {
+    const detail = path.relative(project.path, file);
+    const excerpt = await loadText({ path: file, readable: true }, 7000).catch(() => null);
+    if (!excerpt) return null;
+    const body = excerpt.content.toLowerCase();
+    const heading = `${detail}\n${body.split('\n', 1)[0]}`.toLowerCase();
+    const matches = terms.map(term => heading.includes(term) ? 2 : Number(body.includes(term)));
+    return { file, detail, excerpt, matches };
+  }))).filter(Boolean);
+  const weights = terms.map((term, index) => {
+    const frequency = candidates.filter(candidate => candidate.matches[index]).length;
+    return Math.log1p(candidates.length / Math.max(1, frequency)) * (term.length >= 4 ? 2 : 1);
+  });
+  for (const candidate of candidates) {
+    candidate.score = candidate.matches.reduce((sum, match, index) => sum + match * weights[index], 0);
+  }
+  const ranked = candidates.filter(candidate => candidate.score > 0).sort((a, b) => b.score - a.score || a.detail.localeCompare(b.detail));
+  const results = await Promise.all(ranked.slice(0, 4).map(async ({ file, detail, excerpt }) => {
+    const item = await describe(file, '', detail);
+    return item ? { item, name: item.name, ...excerpt } : null;
+  }));
+  return results.filter(Boolean);
+}
+
 async function recentFrom(directory, root, agent, count) {
   if (await fs.realpath(directory).catch(() => null) !== directory) return [];
   const files = await fileIndex(directory);
@@ -203,4 +243,4 @@ async function projectContext(project, custom = []) {
   return { docs, agents, commits };
 }
 
-module.exports = { allowed, roots, search, projectContext, loadText };
+module.exports = { allowed, roots, search, projectContext, projectMatches, loadText };

@@ -7,6 +7,7 @@
   "main": "src/main.cjs",
   "scripts": {
     "setup": "install-electron",
+    "voice:setup": "./scripts/voice-setup.sh",
     "start": "./scripts/launch",
     "shortcut:install": "/usr/bin/python3 scripts/desktop.py install",
     "shortcut:remove": "/usr/bin/python3 scripts/desktop.py remove"

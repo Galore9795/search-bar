@@ -21,5 +21,5 @@ if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null |
   fi
 fi
 
-export PATH="$HOME/.local/bin:/usr/lib/chatgpt/resources:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/usr/lib/chatgpt/resources:$PATH"
 exec "$runtime/electron" --ozone-platform=x11 "$project_dir" "$@"

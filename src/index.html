@@ -21,7 +21,10 @@
       <header class="card-header" id="card-header" hidden>
         <button class="glass-circle" id="card-close" type="button" aria-label="关闭"><i data-lucide="x"></i></button>
         <div class="drag-region" id="drag-region" title="按住拖动窗口">
-          <button class="header-pill" id="header-pill" type="button" hidden><span id="header-pill-text"></span></button>
+          <div class="header-pill" id="header-pill" hidden>
+            <button class="header-pill-main" id="header-pill-main" type="button"><span id="header-pill-text"></span></button>
+            <button class="header-pill-close" id="header-pill-close" type="button" aria-label="退出项目" title="退出项目" hidden><i data-lucide="x"></i></button>
+          </div>
         </div>
         <button class="glass-circle model-launch" id="model-launch" type="button" aria-label="打开 ChatGPT" title="打开 ChatGPT"></button>
       </header>
@@ -41,6 +44,7 @@
           <button class="plus-item" id="menu-chat" type="button" role="menuitem"><i data-lucide="message-square"></i><span>对话模式</span><span class="plus-badge" id="badge-chat" hidden>当前</span></button>
           <button class="plus-item" id="menu-files" type="button" role="menuitem"><i data-lucide="folder-search"></i><span>本地文件</span><span class="plus-badge" id="badge-files" hidden>当前</span></button>
           <button class="plus-item" id="menu-scope" type="button" role="menuitem"><i data-lucide="folder-git-2"></i><span id="menu-scope-name">项目来源</span><span class="plus-badge" id="badge-scope" hidden>已选</span></button>
+          <button class="plus-item" id="menu-exit-scope" type="button" role="menuitem" hidden><i data-lucide="log-out"></i><span>退出项目</span></button>
           <button class="plus-item" id="menu-presets" type="button" role="menuitem"><i data-lucide="sparkles"></i><span>快捷提示词</span></button>
           <button class="plus-item" id="menu-notes" type="button" role="menuitem"><i data-lucide="notebook-pen"></i><span>本机记事本</span></button>
           <button class="plus-item" id="menu-new" type="button" role="menuitem" hidden><i data-lucide="square-pen"></i><span>新对话</span></button>
@@ -60,6 +64,7 @@
           <button class="glass-circle dock-plus" id="plus" type="button" aria-label="工具与模式" aria-expanded="false" aria-controls="plus-menu" hidden><i data-lucide="plus"></i></button>
           <div class="input-shell">
             <input id="query" type="text" aria-label="输入查询或问题" placeholder="Ask Prism" spellcheck="false" maxlength="16000" autofocus>
+            <span class="voice-pill" id="voice-pill" hidden><span class="voice-dot" aria-hidden="true"></span><span id="voice-pill-text">正在听…</span></span>
             <span class="compact-suffix" id="compact-suffix" aria-hidden="true">— Ask Prism</span>
             <button class="inline-clear" id="clear" type="button" aria-label="清空输入" hidden><i data-lucide="x"></i></button>
           </div>

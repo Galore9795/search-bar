@@ -1,5 +1,6 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, screen, shell } = require('electron');
 const { execFile, spawn } = require('node:child_process');
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +14,7 @@ app.setName('Prism');
 app.setDesktopName('prism-alt-space.desktop');
 const python = '/usr/bin/python3';
 const helper = path.join(__dirname, '../scripts/desktop.py');
+const voiceHelper = path.join(__dirname, '../scripts/voice.py');
 const run = promisify(execFile);
 const topPad = 20;
 const bottomPad = 44;
@@ -24,7 +26,9 @@ let displayScale = 1;
 let expanded = false;
 let ready = false;
 let showing = false;
-let prefs = { provider: 'codex', projects: [], agentDirs: {} };
+const codexEfforts = new Set(['low', 'medium', 'high', 'max']);
+const geminiLevels = new Set(['low', 'medium', 'high']);
+let prefs = { provider: 'codex', codexEffort: 'max', geminiThinking: 'medium', projects: [], agentDirs: {} };
 let prefsFile;
 let notesFile;
 let writeQueue = Promise.resolve();
@@ -36,6 +40,9 @@ let appCache = 0;
 let running;
 let conversation = [];
 let nativeWindow;
+let voiceWorker;
+let voiceSeq = 0;
+let voiceActiveId = null;
 let inputShape = [];
 let shapeTimer;
 let focusTimer;
@@ -73,7 +80,10 @@ else {
     else if (ready) show();
   });
   app.whenReady().then(start);
-  app.on('before-quit', () => running?.abort());
+  app.on('before-quit', () => {
+    running?.abort();
+    stopVoiceWorker();
+  });
   app.on('window-all-closed', () => app.quit());
 }
 
@@ -141,6 +151,61 @@ function nativeSend(message) {
   if (nativeWindow?.stdin.writable) nativeWindow.stdin.write(`${JSON.stringify(message)}\n`);
 }
 
+function voicePython() {
+  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  const venvPython = path.join(dataHome, 'prism-alt-space', 'voice', 'venv', 'bin', 'python');
+  return fsSync.existsSync(venvPython) ? venvPython : python;
+}
+
+function voiceSend(message) {
+  if (voiceWorker?.stdin.writable) voiceWorker.stdin.write(`${JSON.stringify(message)}\n`);
+}
+
+function cancelActiveVoice() {
+  if (voiceActiveId === null) return;
+  const id = voiceActiveId;
+  voiceActiveId = null;
+  voiceSend({ action: 'cancel', id });
+}
+
+function stopVoiceWorker() {
+  cancelActiveVoice();
+  if (!voiceWorker) return;
+  const child = voiceWorker;
+  voiceWorker = null;
+  try { child.stdin.end(); } catch { /* ignore */ }
+  try { child.kill(); } catch { /* ignore */ }
+}
+
+function ensureVoiceWorker() {
+  if (voiceWorker && !voiceWorker.killed && voiceWorker.stdin.writable) return voiceWorker;
+  const child = spawn(voicePython(), [voiceHelper], { stdio: ['pipe', 'pipe', 'inherit'] });
+  voiceWorker = child;
+  const handleDisconnect = () => {
+    if (voiceWorker !== child) return;
+    voiceWorker = null;
+    if (voiceActiveId !== null) {
+      const id = voiceActiveId;
+      voiceActiveId = null;
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('voice', { type: 'error', id, error: '语音识别服务已断开，请重试。' });
+      }
+    }
+  };
+  child.on('error', handleDisconnect);
+  child.on('exit', handleDisconnect);
+  child.stdin.on('error', () => {});
+  readline.createInterface({ input: child.stdout }).on('line', line => {
+    let reply;
+    try { reply = JSON.parse(line); } catch { return; }
+    if (['result', 'cancelled', 'error'].includes(reply.type) && reply.id === voiceActiveId) {
+      voiceActiveId = null;
+    }
+    if (win && !win.isDestroyed()) win.webContents.send('voice', reply);
+  });
+  return child;
+}
+
 function applyInputShape() {
   clearTimeout(shapeTimer);
   shapeTimer = setTimeout(() => {
@@ -165,6 +230,7 @@ function schedulePinWorkspaces() {
 function dismiss() {
   if (!win || win.isDestroyed() || !win.isVisible() || leaving) return;
   leaving = true;
+  cancelActiveVoice();
   stopFocusCheck();
   stopLiveBackdrop();
   syncLiveBlur(false);
@@ -492,7 +558,9 @@ async function apiKey() {
 }
 
 async function settings() {
-  return { provider: prefs.provider, hasKey: Boolean(await apiKey()), keyring: await encryptedStorage() };
+  const codexEffort = codexEfforts.has(prefs.codexEffort) ? prefs.codexEffort : 'max';
+  const geminiThinking = geminiLevels.has(prefs.geminiThinking) ? prefs.geminiThinking : 'medium';
+  return { provider: prefs.provider, codexEffort, geminiThinking, hasKey: Boolean(await apiKey()), keyring: await encryptedStorage() };
 }
 
 async function getScope() {
@@ -583,6 +651,7 @@ async function start() {
   });
   win.on('focus', stopFocusCheck);
   win.on('hide', () => {
+    cancelActiveVoice();
     stopFocusCheck();
     stopLiveBackdrop();
     syncLiveBlur(false);
@@ -592,8 +661,9 @@ async function start() {
     clearTimeout(moveBackdropTimer);
     leaving = false;
     customPosition = null;
+    if (!win.isDestroyed()) win.webContents.send('hidden');
   });
-  win.on('closed', () => { stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(shapeTimer); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); clearTimeout(moveBackdropTimer); nativeWindow?.stdin.end(); });
+  win.on('closed', () => { stopVoiceWorker(); stopLiveBackdrop(); syncLiveBlur(false); clearTimeout(shapeTimer); clearTimeout(leaveTimer); clearTimeout(pinTimer); clearTimeout(liveBlurTimer); clearTimeout(moveBackdropTimer); nativeWindow?.stdin.end(); });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -638,8 +708,12 @@ async function start() {
   });
   on('hide', dismiss);
   on('settings', settings);
-  on('save-settings', async (provider, key) => {
-    if (['codex', 'deepseek'].includes(provider)) prefs.provider = provider;
+  on('save-settings', async (provider, key, options) => {
+    if (['codex', 'gemini', 'deepseek'].includes(provider)) prefs.provider = provider;
+    if (options && typeof options === 'object') {
+      if (codexEfforts.has(options.codexEffort)) prefs.codexEffort = options.codexEffort;
+      if (geminiLevels.has(options.geminiThinking)) prefs.geminiThinking = options.geminiThinking;
+    }
     if (typeof key === 'string' && key.length < 512 && key.trim()) {
       sessionKey = key.trim();
       if (await encryptedStorage()) prefs.deepseekKey = (await safeStorage.encryptStringAsync(sessionKey)).toString('base64');
@@ -695,10 +769,11 @@ async function start() {
     }
   });
   on('open-model-app', async () => {
-    const isDeepSeek = prefs.provider === 'deepseek';
-    const launched = isDeepSeek
+    const launched = prefs.provider === 'deepseek'
       ? await launchDesktopCandidates(['dsh-desktop-next.desktop', 'dsh.desktop'], 'https://chat.deepseek.com')
-      : await launchDesktopCandidates(['chatgpt.desktop'], 'https://chatgpt.com');
+      : prefs.provider === 'gemini'
+        ? await launchDesktopCandidates(['gemini.desktop', 'google-gemini.desktop'], 'https://gemini.google.com')
+        : await launchDesktopCandidates(['chatgpt.desktop'], 'https://chatgpt.com');
     if (launched) dismiss();
     return launched;
   });
@@ -720,7 +795,21 @@ async function start() {
   });
   on('stop', () => running?.abort());
   on('reset-chat', () => { if (!running) conversation = []; });
-  on('ask', async ({ id, message, attachments, commits }) => {
+  on('voice-start', () => {
+    ensureVoiceWorker();
+    const id = ++voiceSeq;
+    voiceActiveId = id;
+    voiceSend({ action: 'start', id });
+    return { id };
+  });
+  on('voice-stop', id => {
+    if (Number.isInteger(id)) voiceSend({ action: 'stop', id });
+  });
+  on('voice-cancel', id => {
+    if (id === voiceActiveId) voiceActiveId = null;
+    if (Number.isInteger(id)) voiceSend({ action: 'cancel', id });
+  });
+  on('ask', async ({ id, message, attachments, commits, projectPath }) => {
     if (typeof message !== 'string' || !message.trim() || message.length > 16000) throw new Error('请输入问题，长度上限为 16000 字符。');
     if (running) throw new Error('请等当前回复结束。');
     const controller = new AbortController();
@@ -728,32 +817,63 @@ async function start() {
     const provider = prefs.provider;
     const timeout = AbortSignal.timeout(180_000);
     const signal = AbortSignal.any([controller.signal, timeout]);
+    const current = { role: 'user', content: message };
+    let partial = '';
+    let recordedAnswer;
     try {
-      const refs = (await Promise.all((attachments || []).slice(0, 8).map(async file => {
+      let refs = (await Promise.all((attachments || []).slice(0, 8).map(async file => {
         const item = sources.allowed.get(file);
         const text = await sources.loadText(item, 7000);
-        return text ? { name: item.agent ? `${item.agent} / ${item.name}` : item.name, ...text } : null;
+        return text ? { item, name: item.agent ? `${item.agent} / ${item.name}` : item.name, ...text } : null;
       }))).filter(Boolean);
+      if (!signal.aborted && typeof projectPath === 'string' && !refs.length && !commits?.length) {
+        const project = projectItem(projectPath, await getScope());
+        if (project) {
+          const previous = conversation.at(-1);
+          const followsPrevious = /这个|那个|刚才|上面|前面|上一|前述|继续|补全|续写|\b(?:this|that|continue)\b/i.test(message);
+          const earlier = followsPrevious && previous?.projectPath === projectPath ? previous.question : '';
+          refs = await sources.projectMatches(project, `${message.slice(0, 300)}\n${earlier.slice(0, 300)}`);
+        }
+      }
       if (commits?.length) refs.push({ name: '最近 Git 提交', content: commits.slice(0, 5).join('\n').slice(0, 3200) });
-      const current = { role: 'user', content: answers.withReferences(message, refs) };
+      current.content = answers.withReferences(message, refs);
+      signal.throwIfAborted();
       const prior = [];
       let remaining = 115_000 - current.content.length;
-      for (const pair of conversation.slice(-4).reverse()) {
+      for (const { pair } of conversation.slice(-4).reverse()) {
         const length = pair.reduce((sum, turn) => sum + turn.content.length, 0);
         if (length > remaining) break;
         prior.unshift(...pair);
         remaining -= length;
       }
       const messages = [...prior, current];
-      const emit = answer => { if (!win.isDestroyed()) win.webContents.send('answer', id, answer); };
-      const reply = provider === 'deepseek' ? await answers.deepseek(messages, await apiKey(), emit, signal) : await answers.codex(messages, emit, signal);
-      conversation = [...conversation.slice(-3), [current, { role: 'assistant', content: reply }]];
-      return reply;
+      const emit = answer => {
+        if (signal.aborted) return;
+        partial = answer;
+        if (!win.isDestroyed()) win.webContents.send('answer', id, answer);
+      };
+      const codexEffort = codexEfforts.has(prefs.codexEffort) ? prefs.codexEffort : 'max';
+      const geminiThinking = geminiLevels.has(prefs.geminiThinking) ? prefs.geminiThinking : 'medium';
+      const reply = provider === 'deepseek'
+        ? await answers.deepseek(messages, await apiKey(), emit, signal)
+        : provider === 'gemini'
+          ? await answers.gemini(messages, emit, signal, geminiThinking)
+          : await answers.codex(messages, emit, signal, codexEffort);
+      signal.throwIfAborted();
+      recordedAnswer = reply;
+      return { reply, sources: refs.map(ref => ref.item).filter(Boolean) };
     } catch (error) {
-      if (controller.signal.aborted) return null;
+      if (controller.signal.aborted) {
+        recordedAnswer = partial ? `${partial}\n\n[生成已停止，回复未完成]` : '[生成已停止，未生成回复]';
+        return null;
+      }
       if (timeout.aborted) throw new Error('回复超时，可以重试。');
       throw error;
     } finally {
+      if (recordedAnswer !== undefined) {
+        const pair = [current, { role: 'assistant', content: recordedAnswer }];
+        conversation = [...conversation.slice(-3), { question: message, projectPath, pair }];
+      }
       running = null;
     }
   });

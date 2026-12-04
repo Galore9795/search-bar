@@ -14,7 +14,9 @@ const cardHeader = el('card-header');
 const cardClose = el('card-close');
 const dragRegion = el('drag-region');
 const headerPill = el('header-pill');
+const headerPillMain = el('header-pill-main');
 const headerPillText = el('header-pill-text');
+const headerPillClose = el('header-pill-close');
 const modelLaunch = el('model-launch');
 const cardDock = el('card-dock');
 const dockRefs = el('dock-refs');
@@ -23,6 +25,8 @@ const plusMenu = el('plus-menu');
 const sendBtn = el('send');
 const clearBtn = el('clear');
 const compactSuffix = el('compact-suffix');
+const voicePill = el('voice-pill');
+const voicePillText = el('voice-pill-text');
 
 const material = new GlassMaterial(card, actionChip);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -30,7 +34,7 @@ const curve = name => getComputedStyle(document.documentElement).getPropertyValu
 const spring = curve('--spring');
 const springSoft = curve('--spring-soft');
 const easeOut = curve('--ease-out');
-const initial = { provider: 'codex', hasKey: false, keyring: false };
+const initial = { provider: 'codex', codexEffort: 'max', geminiThinking: 'medium', hasKey: false, keyring: false };
 
 const presets = [
   { label: '查项目进度', detail: '已完成、在推进、还卡在哪里', text: '根据引用资料做一份项目进度速览。列出最近已确认的进展、当前在做的事、阻塞和下一步。每项关键结论标注附件名。' },
@@ -41,7 +45,17 @@ const presets = [
 // Monochrome brand marks matching CrossPet's agent launcher icons (Simple Icons CC0)
 const BRAND_SVG = {
   codex: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>`,
+  gemini: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5C13.1 8.4 15.6 10.9 21.5 12C15.6 13.1 13.1 15.6 12 21.5C10.9 15.6 8.4 13.1 2.5 12C8.4 10.9 10.9 8.4 12 2.5Z"/></svg>`,
   deepseek: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"/></svg>`,
+};
+
+const EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High', max: 'Max' };
+const effortLabel = value => EFFORT_LABELS[value] || 'Medium';
+
+const PROVIDERS = {
+  codex: { name: 'Codex · Luna', detail: s => `${effortLabel(s.codexEffort || 'max')} · 1.5×`, launchLabel: '打开 ChatGPT' },
+  gemini: { name: 'Gemini · Hydrogen', detail: s => effortLabel(s.geminiThinking || 'medium'), launchLabel: '打开 Gemini' },
+  deepseek: { name: 'DeepSeek · Flash', detail: () => 'DSH Next', launchLabel: '打开 DeepSeek Harness' },
 };
 
 let state = {
@@ -73,6 +87,17 @@ let instant = false;
 let revealRequest = 0;
 let panelMoving = true;
 let peekDragStartY = null;
+let voiceToken = 0;
+let voice = {
+  phase: 'idle', // 'idle' | 'recording' | 'transcribing'
+  id: null,
+  trigger: null, // 'key' | 'button'
+  pendingStop: false,
+  pendingCancel: false,
+  target: 'query', // 'query' | 'notes'
+  hint: '',
+  hintTimer: null,
+};
 
 function node(tag, className = '', value = '') {
   const item = document.createElement(tag);
@@ -240,6 +265,7 @@ function showView(view) {
   state.menuOpen = false;
   state.stage = 'card';
   state.view = view;
+  if (view !== 'projects' && view !== 'sources') state.pendingPreset = null;
   render();
 }
 
@@ -356,6 +382,7 @@ async function configureProject(presetIndex = null) {
 
 async function loadProject(project, presetIndex = state.pendingPreset) {
   const request = ++projectRequest;
+  if (state.project && state.project.path !== project.path) state.commits = [];
   state.project = project;
   state.context = null;
   state.pendingPreset = null;
@@ -384,6 +411,47 @@ async function loadProject(project, presetIndex = state.pendingPreset) {
     input.setSelectionRange(0, 0);
     focusInput();
   } else render();
+}
+
+function clearProjectState() {
+  const prevPath = state.project?.path || '';
+  const prevContext = state.context;
+  const hadProject = Boolean(prevPath || prevContext || state.pendingPreset != null || state.commits?.length);
+  projectRequest++;
+  state.project = null;
+  state.context = null;
+  state.pendingPreset = null;
+  state.commits = [];
+  if (hadProject) {
+    if (state.draftPreset && presets.some(item => item.text === input.value)) input.value = '';
+    state.draftPreset = false;
+    state.results = null;
+    if (prevPath || prevContext) {
+      const projectFilePaths = new Set([
+        ...(prevContext?.docs || []).map(item => item.path),
+        ...(prevContext?.agents || []).flatMap(agent => agent.files.map(item => item.path)),
+      ]);
+      state.attachments = state.attachments.filter(item => (
+        item.path !== prevPath
+        && !(prevPath && item.path.startsWith(`${prevPath}/`))
+        && !projectFilePaths.has(item.path)
+      ));
+    }
+  }
+  return hadProject;
+}
+
+function exitProject() {
+  const exitedName = state.project?.name || '';
+  clearProjectState();
+  state.menuOpen = false;
+  state.notice = '';
+  if (state.view === 'sources' || state.view === 'projects') state.view = '';
+  selected = -1;
+  if (exitedName) el('announcement').textContent = `已退出项目 ${exitedName}`;
+  render();
+  scheduleSearch();
+  focusInput();
 }
 
 function attach(item) {
@@ -427,16 +495,24 @@ function reference(item, removable) {
 }
 
 function renderProjects() {
-  const add = button('添加目录', '', async () => {
+  const controls = node('div', 'actions');
+  if (state.project) controls.append(button('退出项目', '', exitProject, 'small-action'));
+  controls.append(button('添加目录', '', async () => {
     const directory = await api['pick-folder']();
     state.projects = await api.projects();
     const project = state.projects.find(item => item.path === directory);
     if (project) await loadProject(project);
     else render();
-  }, 'small-action');
-  body.append(heading('选择项目来源', add));
+  }, 'small-action'));
+  body.append(heading('选择项目来源', controls));
   const choices = node('div', 'rows');
-  for (const project of state.projects || []) choices.append(row(project.name, project.path, () => loadProject(project)));
+  if (state.project) {
+    choices.append(row('退出当前项目', `取消「${state.project.name}」范围，恢复全局搜索与对话`, exitProject, '退出'));
+  }
+  for (const project of state.projects || []) {
+    const isCurrent = state.project?.path === project.path;
+    choices.append(row(project.name, project.path, () => loadProject(project), isCurrent ? '当前' : ''));
+  }
   if (!state.projects) choices.append(node('p', 'notice', '正在读取项目目录…'));
   body.append(choices);
 }
@@ -444,6 +520,7 @@ function renderProjects() {
 function renderSources() {
   const controls = node('div', 'actions');
   controls.append(button('换项目', '', () => configureProject(), 'small-action'));
+  controls.append(button('退出项目', '', exitProject, 'small-action'));
   controls.append(button('返回对话', '', () => { state.view = ''; state.mode = 'chat'; render(); focusInput(); }, 'small-action'));
   body.append(heading(state.project?.name || '项目来源', controls));
   if (!state.context) { body.append(node('p', 'notice', '正在读取本地来源…')); return; }
@@ -485,9 +562,6 @@ function renderSources() {
   footer.append(button('添加 Agent 目录', '', async () => {
     if (await api['pick-folder'](state.project.path)) await loadProject(state.project, null);
   }, 'small-action'));
-  footer.append(button('取消项目筛选', '', () => {
-    state.project = null; state.context = null; state.view = ''; state.commits = []; render(); scheduleSearch(); focusInput();
-  }, 'small-action'));
   body.append(footer);
 }
 
@@ -524,14 +598,59 @@ function renderPreview() {
 function renderSettings() {
   body.append(heading('模型设置'));
   const options = node('div', 'rows');
+  const codexEffort = state.settings.codexEffort || 'max';
+  const geminiThinking = state.settings.geminiThinking || 'medium';
   const saveProvider = async provider => {
+    const same = state.settings.provider === provider;
     state.settings = await api['save-settings'](provider, '');
-    if (provider === 'codex' || state.settings.hasKey) { showView(''); focusInput(); }
-    else { render(); el('api-key')?.focus(); }
+    if (provider === 'deepseek' && !state.settings.hasKey) {
+      render();
+      el('api-key')?.focus();
+      return;
+    }
+    if (same) {
+      showView('');
+      focusInput();
+    } else {
+      render();
+      focusInput();
+    }
   };
-  options.append(row('Codex · Luna', 'GPT-6 Luna Max · Fast 1.5×', () => saveProvider('codex'), state.settings.provider === 'codex' ? '当前' : ''));
-  options.append(row('DeepSeek · Flash', state.settings.hasKey ? '已配置 API Key · 关联 DSH Next' : '需要 API Key · 关联 DSH Next', () => saveProvider('deepseek'), state.settings.provider === 'deepseek' ? '当前' : ''));
+  const saveThinking = async patch => {
+    state.settings = await api['save-settings'](state.settings.provider, '', patch);
+    render();
+    focusInput();
+  };
+  const addProviderRow = (id, title, detail) => {
+    const isCurrent = state.settings.provider === id;
+    const item = row(title, detail, () => saveProvider(id), isCurrent ? '当前' : '');
+    if (isCurrent) item.dataset.current = 'true';
+    options.append(item);
+  };
+  addProviderRow('codex', 'Codex · Luna', `GPT-6 Luna ${effortLabel(codexEffort)} · Fast 1.5×`);
+  addProviderRow('gemini', 'Gemini · Hydrogen', `Gemini 4 Hydrogen ${effortLabel(geminiThinking)} · Gemini CLI`);
+  addProviderRow('deepseek', 'DeepSeek · Flash', state.settings.hasKey ? '已配置 API Key · 关联 DSH Next' : '需要 API Key · 关联 DSH Next');
   body.append(options);
+
+  if (state.settings.provider === 'codex' || state.settings.provider === 'gemini') {
+    const isGemini = state.settings.provider === 'gemini';
+    const levels = isGemini ? ['low', 'medium', 'high'] : ['low', 'medium', 'high', 'max'];
+    const current = isGemini ? geminiThinking : codexEffort;
+    const fields = node('div', 'fields');
+    fields.append(heading('思考深度'));
+    const group = node('div', 'effort-group');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', '思考深度');
+    for (const level of levels) {
+      const btn = button(effortLabel(level), '', () => saveThinking(isGemini ? { geminiThinking: level } : { codexEffort: level }), 'effort-btn');
+      btn.setAttribute('aria-pressed', String(current === level));
+      group.append(btn);
+    }
+    fields.append(group);
+    body.append(fields);
+    return;
+  }
+
   if (state.settings.provider !== 'deepseek') return;
   const fields = node('div', 'fields');
   const label = node('label', 'field', 'DeepSeek API Key');
@@ -770,13 +889,12 @@ function updateActionChip() {
 }
 
 function updateModelLauncher() {
-  const isDeepSeek = state.settings.provider === 'deepseek';
-  const targetIcon = isDeepSeek ? 'deepseek' : 'codex';
+  const targetIcon = PROVIDERS[state.settings.provider] ? state.settings.provider : 'codex';
   if (modelLaunch.dataset.brand !== targetIcon) {
     modelLaunch.dataset.brand = targetIcon;
     modelLaunch.innerHTML = BRAND_SVG[targetIcon];
   }
-  const label = isDeepSeek ? '打开 DeepSeek Harness' : '打开 ChatGPT';
+  const label = PROVIDERS[targetIcon].launchLabel;
   modelLaunch.title = label;
   modelLaunch.setAttribute('aria-label', label);
 }
@@ -799,16 +917,33 @@ function updateHeader() {
   // Center pill: completely empty in normal chat (pure drag region), subtle pill when scoped or in files/subview.
   let pillLabel = '';
   let accent = false;
+  let showProjectExit = false;
   if (state.view === 'settings') pillLabel = '模型设置';
   else if (state.view === 'notes') pillLabel = '本机记事本';
   else if (state.view === 'projects') pillLabel = '项目来源';
-  else if (state.view === 'sources') { pillLabel = state.project?.name || '项目来源'; accent = true; }
+  else if (state.view === 'sources') {
+    pillLabel = state.project?.name || '项目来源';
+    accent = true;
+    showProjectExit = Boolean(state.project);
+  }
   else if (state.view === 'preview') pillLabel = state.preview?.item?.name || '文件预览';
-  else if (state.mode === 'files') pillLabel = state.contentSearch ? '文件 · 按内容' : '本地文件';
-  else if (state.project) { pillLabel = state.project.name; accent = true; }
+  else if (state.mode === 'files') {
+    pillLabel = state.project
+      ? `${state.project.name} · ${state.contentSearch ? '按内容' : '文件'}`
+      : (state.contentSearch ? '文件 · 按内容' : '本地文件');
+    accent = Boolean(state.project);
+    showProjectExit = Boolean(state.project);
+  }
+  else if (state.project) {
+    pillLabel = state.project.name;
+    accent = true;
+    showProjectExit = true;
+  }
 
   headerPill.hidden = !pillLabel;
   headerPill.classList.toggle('is-accent', accent);
+  headerPill.classList.toggle('has-close', showProjectExit);
+  headerPillClose.hidden = !showProjectExit;
   if (pillLabel) headerPillText.textContent = pillLabel;
 
   updateModelLauncher();
@@ -852,25 +987,46 @@ function updateDock() {
 
   const hasText = Boolean(input.value);
   const hasTrimmed = Boolean(input.value.trim());
-  clearBtn.hidden = !(inCard && hasText);
-  compactSuffix.hidden = !(inCompact && hasTrimmed && input.value.length <= 36);
+  const voiceActive = voice.phase !== 'idle';
+  card.classList.toggle('is-voice-recording', voice.phase === 'recording');
+  clearBtn.hidden = !(inCard && hasText && !voiceActive);
+  compactSuffix.hidden = !(inCompact && !voiceActive && hasTrimmed && input.value.length <= 36);
+  voicePill.hidden = !(inCompact && voiceActive);
+  voicePill.classList.toggle('is-transcribing', voice.phase === 'transcribing');
+  if (inCompact && voiceActive) {
+    voicePillText.textContent = voice.phase === 'recording' ? '正在听…' : '识别中…';
+  }
 
-  // Right dock button in card stage: Stop while busy, Send when typing, New/Files shortcut when idle.
+  // Right dock button in card stage: Stop while busy, Voice recording/transcribing, Send when typing, Mic push-to-talk when idle.
+  let mode = 'voice';
+  if (state.busy) mode = 'stop';
+  else if (voice.phase === 'recording') mode = 'recording';
+  else if (voice.phase === 'transcribing') mode = 'transcribing';
+  else if (hasTrimmed && !state.view) mode = 'send';
   sendBtn.hidden = !inCard;
   if (inCard) {
-    let mode = 'idle';
-    if (state.busy) mode = 'stop';
-    else if (hasTrimmed && !state.view) mode = 'send';
     if (sendBtn.dataset.mode !== mode) {
       sendBtn.dataset.mode = mode;
-      sendBtn.replaceChildren(icon(mode === 'stop' ? 'square' : mode === 'send' ? 'arrow-up' : 'sparkles'));
+      const glyph = mode === 'stop' ? 'square'
+        : mode === 'recording' ? 'audio-lines'
+          : mode === 'transcribing' ? 'loader-circle'
+            : mode === 'send' ? 'arrow-up'
+              : 'mic';
+      sendBtn.replaceChildren(icon(glyph));
       lucide.createIcons({ root: sendBtn });
     }
     sendBtn.classList.toggle('is-send', mode === 'send');
     sendBtn.classList.toggle('is-stop', mode === 'stop');
+    sendBtn.classList.toggle('is-recording', mode === 'recording');
+    sendBtn.classList.toggle('is-transcribing', mode === 'transcribing');
     sendBtn.type = mode === 'send' ? 'submit' : 'button';
-    sendBtn.setAttribute('aria-label', mode === 'stop' ? '停止生成' : mode === 'send' ? '发送消息' : '打开工具');
-    sendBtn.title = sendBtn.getAttribute('aria-label');
+    const label = mode === 'stop' ? '停止生成'
+      : mode === 'recording' ? '松开结束语音输入'
+        : mode === 'transcribing' ? '正在识别语音…'
+          : mode === 'send' ? '发送消息'
+            : '按住说话（Ctrl+N）';
+    sendBtn.setAttribute('aria-label', label);
+    sendBtn.title = label;
   }
 
   // Update plus menu badges & model labels
@@ -878,17 +1034,25 @@ function updateDock() {
   el('badge-files').hidden = state.mode !== 'files' || Boolean(state.view);
   el('menu-scope-name').textContent = state.project?.name || '项目来源';
   el('badge-scope').hidden = !state.project;
+  el('menu-exit-scope').hidden = !state.project;
   el('menu-new').hidden = !state.history.length || state.busy;
-  el('model-name').textContent = state.settings.provider === 'deepseek' ? 'DeepSeek · Flash' : 'Codex · Luna';
-  el('model-detail').textContent = state.settings.provider === 'deepseek' ? 'DSH Next' : 'Max · 1.5×';
+  const providerMeta = PROVIDERS[state.settings.provider] || PROVIDERS.codex;
+  el('model-name').textContent = providerMeta.name;
+  el('model-detail').textContent = providerMeta.detail(state.settings);
 
-  input.placeholder = inCompact
-    ? 'Ask Prism'
-    : state.mode === 'files'
-      ? '搜索本地文件…'
-      : state.history.length
-        ? 'Ask Prism'
-        : '问点什么，或搜索本地文件…';
+  input.placeholder = voice.phase === 'recording'
+    ? '正在听… 松开识别'
+    : voice.phase === 'transcribing'
+      ? '正在识别语音…'
+      : voice.hint
+        ? voice.hint
+        : inCompact
+          ? 'Ask Prism'
+          : state.mode === 'files'
+            ? '搜索本地文件…'
+            : state.history.length
+              ? 'Ask Prism'
+              : '问点什么，或搜索本地文件…';
 }
 
 function render(scroll = false) {
@@ -899,6 +1063,7 @@ function render(scroll = false) {
   actions = [];
 
   panel.dataset.stage = state.stage;
+  panel.dataset.provider = PROVIDERS[state.settings.provider] ? state.settings.provider : 'codex';
   updateHeader();
   updatePeek();
   updateDock();
@@ -984,9 +1149,12 @@ async function send() {
   render(true);
   if (state.stage === 'card') focusInput();
   try {
-    const answer = await api.ask({ id, message: text, attachments: refs.map(item => item.path), commits });
+    const answer = await api.ask({ id, message: text, attachments: refs.map(item => item.path), commits, projectPath: state.project?.path });
     if (answer === null) assistant.error = '已停止生成。';
-    else assistant.content = answer;
+    else {
+      assistant.content = answer.reply;
+      assistant.refs = answer.sources;
+    }
     if (state.stage === 'peek' && assistant.content) {
       const parsed = splitPeekSummary(assistant.content);
       if (parsed.autoExpand) state.stage = 'card';
@@ -1045,11 +1213,140 @@ input.addEventListener('input', () => {
   scheduleSearch();
 });
 
+function resetVoiceVisuals() {
+  voice.phase = 'idle';
+  voice.id = null;
+  voice.trigger = null;
+  voice.pendingStop = false;
+  voice.pendingCancel = false;
+  card.style.setProperty('--voice-level', '0');
+}
+
+function setVoiceHint(text) {
+  clearTimeout(voice.hintTimer);
+  voice.hint = text;
+  el('announcement').textContent = text;
+  updateDock();
+  voice.hintTimer = setTimeout(() => {
+    voice.hint = '';
+    voice.hintTimer = null;
+    updateDock();
+  }, 2200);
+}
+
+function spliceDictatedText(field, text) {
+  const existing = field.value;
+  const focused = document.activeElement === field;
+  const start = focused && typeof field.selectionStart === 'number' ? field.selectionStart : existing.length;
+  const end = focused && typeof field.selectionEnd === 'number' ? field.selectionEnd : existing.length;
+  const before = existing.slice(0, start);
+  const after = existing.slice(end);
+  const needLeadSpace = before && /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(text);
+  const needTrailSpace = after && /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(after);
+  const inserted = `${needLeadSpace ? ' ' : ''}${text}${needTrailSpace ? ' ' : ''}`;
+  field.value = `${before}${inserted}${after}`;
+  const cursor = before.length + inserted.length;
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(cursor, cursor);
+}
+
+function insertDictatedText(text) {
+  const notesEditor = voice.target === 'notes' && state.view === 'notes' ? body.querySelector('.notes-editor') : null;
+  if (notesEditor) {
+    spliceDictatedText(notesEditor, text);
+    state.noteDraft = notesEditor.value;
+    state.notesDirty = true;
+    return;
+  }
+  state.view = '';
+  state.notice = '';
+  state.menuOpen = false;
+  state.results = null;
+  selected = -1;
+  spliceDictatedText(input, text);
+  state.searchPending = Boolean(input.value.trim());
+  render();
+  scheduleSearch();
+  focusInput();
+}
+
+async function startVoiceInput(trigger) {
+  if (voice.phase !== 'idle' || state.busy) return;
+  const token = ++voiceToken;
+  clearTimeout(voice.hintTimer);
+  voice.hint = '';
+  voice.hintTimer = null;
+  if (state.stage === 'peek') setStage('card');
+  const activeNotes = state.view === 'notes' && document.activeElement?.classList?.contains('notes-editor');
+  voice.target = activeNotes ? 'notes' : 'query';
+  voice.phase = 'recording';
+  voice.trigger = trigger;
+  voice.id = null;
+  voice.pendingStop = false;
+  voice.pendingCancel = false;
+  state.menuOpen = false;
+  card.style.setProperty('--voice-level', '0');
+  updateDock();
+  el('announcement').textContent = '开始语音输入，松开结束';
+  try {
+    const res = await api['voice-start']();
+    const id = res?.id;
+    if (typeof id !== 'number') throw new Error('语音服务未返回会话 ID。');
+    if (token !== voiceToken || voice.pendingCancel || voice.phase === 'idle') {
+      void api['voice-cancel'](id).catch(() => {});
+      return;
+    }
+    voice.id = id;
+    if (voice.pendingStop) {
+      voice.pendingStop = false;
+      void api['voice-stop'](id).catch(report);
+    }
+  } catch (error) {
+    if (token !== voiceToken) return;
+    resetVoiceVisuals();
+    report(error);
+  }
+}
+
+function finishVoiceInput() {
+  if (voice.phase !== 'recording') return;
+  voice.phase = 'transcribing';
+  voice.trigger = null;
+  card.style.setProperty('--voice-level', '0');
+  updateDock();
+  if (voice.id === null) {
+    voice.pendingStop = true;
+  } else {
+    void api['voice-stop'](voice.id).catch(error => {
+      resetVoiceVisuals();
+      report(error);
+    });
+  }
+}
+
+function cancelVoiceInput() {
+  if (voice.phase === 'idle') return;
+  voiceToken++;
+  const id = voice.id;
+  resetVoiceVisuals();
+  updateDock();
+  if (id !== null) void api['voice-cancel'](id).catch(() => {});
+}
+
 document.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Escape') {
     event.preventDefault();
+    if (voice.phase !== 'idle') {
+      cancelVoiceInput();
+      return;
+    }
     collapseOrHide();
+    return;
+  }
+  if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+    event.preventDefault();
+    if (!event.repeat) void startVoiceInput('key');
     return;
   }
   if (state.stage === 'peek') {
@@ -1076,6 +1373,17 @@ document.addEventListener('keydown', event => {
         : (selected + (event.key === 'ArrowDown' ? 1 : -1) + actions.length) % actions.length);
     }
   }
+});
+
+document.addEventListener('keyup', event => {
+  if (voice.phase === 'recording' && voice.trigger === 'key' && (event.key.toLowerCase() === 'n' || event.key === 'Control')) {
+    event.preventDefault();
+    finishVoiceInput();
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (voice.phase === 'recording') finishVoiceInput();
 });
 
 // Clicking outside the compact pill dismisses Prism; clicking outside plus-menu closes it.
@@ -1131,7 +1439,7 @@ cardClose.addEventListener('click', () => {
   if (state.view) collapseOrHide();
   else void api.hide();
 });
-headerPill.addEventListener('click', () => {
+headerPillMain.addEventListener('click', () => {
   if (state.mode === 'files' && !state.view) {
     state.contentSearch = !state.contentSearch;
     state.results = null;
@@ -1140,7 +1448,13 @@ headerPill.addEventListener('click', () => {
     focusInput();
   } else if (state.project && !state.view) {
     void loadProject(state.project, null).catch(report);
+  } else if (state.view === 'sources') {
+    void configureProject().catch(report);
   }
+});
+headerPillClose.addEventListener('click', event => {
+  event.stopPropagation();
+  exitProject();
 });
 modelLaunch.addEventListener('click', () => {
   void api['open-model-app']().catch(report);
@@ -1157,12 +1471,19 @@ clearBtn.addEventListener('click', () => {
   focusInput();
 });
 sendBtn.addEventListener('click', () => {
-  if (state.busy) {
-    void api.stop();
-  } else if (sendBtn.dataset.mode === 'idle') {
-    state.menuOpen = !state.menuOpen;
-    render();
-  }
+  if (state.busy) void api.stop();
+});
+sendBtn.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || sendBtn.dataset.mode !== 'voice') return;
+  event.preventDefault();
+  sendBtn.setPointerCapture(event.pointerId);
+  void startVoiceInput('button');
+});
+sendBtn.addEventListener('pointerup', () => {
+  if (voice.phase === 'recording' && voice.trigger === 'button') finishVoiceInput();
+});
+sendBtn.addEventListener('pointercancel', () => {
+  if (voice.phase === 'recording' && voice.trigger === 'button') cancelVoiceInput();
 });
 
 el('menu-chat').addEventListener('click', () => setMode('chat'));
@@ -1170,6 +1491,9 @@ el('menu-files').addEventListener('click', () => setMode('files'));
 el('menu-scope').addEventListener('click', () => {
   state.menuOpen = false;
   void (state.project ? loadProject(state.project, null) : configureProject()).catch(report);
+});
+el('menu-exit-scope').addEventListener('click', () => {
+  exitProject();
 });
 el('menu-presets').addEventListener('click', () => {
   state.menuOpen = false;
@@ -1219,6 +1543,7 @@ api.onSummon((height, backdrop) => {
     state.stage = 'compact';
     state.view = '';
     state.notice = '';
+    clearProjectState();
     selected = -1;
     render();
   } finally {
@@ -1228,6 +1553,7 @@ api.onSummon((height, backdrop) => {
   viewKey = '';
   lastSize = '';
   resize(true);
+  if (input.value.trim() && !state.results) scheduleSearch();
   focusInput();
 });
 api.onBackdrop(backdrop => {
@@ -1252,11 +1578,54 @@ api.onReveal(async () => {
   }));
 });
 api.onDismiss(() => {
+  cancelVoiceInput();
   revealRequest++;
   panelMoving = true;
   stopHeightMotion();
   panel.classList.add('is-away');
   resize(true);
+});
+api.onHidden(() => {
+  cancelVoiceInput();
+  const hadProject = clearProjectState();
+  if (hadProject && (state.view === 'sources' || state.view === 'projects')) {
+    state.view = '';
+  }
+});
+api.onVoice(payload => {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.type === 'level') {
+    if (voice.phase === 'recording' && payload.id === voice.id) {
+      card.style.setProperty('--voice-level', String(payload.rms || 0));
+    }
+    return;
+  }
+  if (payload.type === 'result') {
+    if (payload.id !== voice.id) return;
+    resetVoiceVisuals();
+    const text = (payload.text || '').trim();
+    if (text) {
+      insertDictatedText(text);
+    } else if (payload.tooShort) {
+      setVoiceHint('按住说话，松手识别');
+    } else {
+      setVoiceHint('未检测到语音，请重试');
+    }
+    updateDock();
+    return;
+  }
+  if (payload.type === 'error') {
+    if (payload.id != null && payload.id !== voice.id) return;
+    resetVoiceVisuals();
+    report(new Error(payload.error || '语音识别失败'));
+    return;
+  }
+  if (payload.type === 'cancelled') {
+    if (payload.id === voice.id) {
+      resetVoiceVisuals();
+      updateDock();
+    }
+  }
 });
 api.onAnswer((id, answer) => {
   const current = state.history.at(-1);
