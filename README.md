@@ -95,7 +95,7 @@ Ubuntu / GNOME 的 `Alt + Space` 浮空搜索栏与 AI 助手，采用「黑曜�
 - **本机记事本**：随时查看或编辑本机 `~/.config/Prism/notes.md`，按 `Ctrl + S` 或点「保存」写入。
 - **模型设置**：
   - **Codex · Luna**（默认）：使用本机已登录的 Codex CLI（`gpt-6-luna`，Fast 1.5×），运行在只读沙盒中，禁止执行命令与修改本地文件；支持在设置页直接切换思考深度（`Low` / `Medium` / `High` / `Max`，默认 `Max`）。
-  - **Gemini · Hydrogen**：使用本机已登录的 `@google/gemini-cli`（`gemini-4-hydrogen`，通过 Login with Google OAuth 复用个人/订阅额度），只读模式仅开放 Google 网页搜索；支持在设置页直接切换思考深度（`Low` / `Medium` / `High`，默认 `Medium`）。
+  - **Gemini · Hydrogen**：使用本机已登录的 Antigravity CLI（`agy`，`gemini-4-hydrogen-*`，Google OAuth 复用个人/订阅额度），沙盒只读运行并支持实时网页搜索；支持在设置页直接切换思考深度（`Low` / `Medium` / `High` / `XHigh`，默认 `Medium`）。
   - **DeepSeek · Flash**：在设置中填入 DeepSeek API Key（桌面密钥环可用时自动加密保存，不可用时仅本次运行有效），或在启动环境变量中配置 `DEEPSEEK_API_KEY`。
 
 ---
@@ -128,11 +128,11 @@ npm start
 
 安装完成后即可通过 `Alt + Space` 随时呼出 Prism。
 
-如需使用 **Gemini · Hydrogen**，先安装官方 Gemini CLI 并完成一次 Google 账号授权：
+如需使用 **Gemini · Hydrogen**，先安装官方 Antigravity CLI（`agy`）并完成一次 Google 账号授权（如已登录 Antigravity 桌面端会自动复用）：
 
 ```bash
-npm install -g @google/gemini-cli
-gemini   # 选择 Login with Google 完成授权后退出即可
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy   # 首次运行按提示完成 Google OAuth 登录即可
 ```
 
 ### 退出与卸载快捷键

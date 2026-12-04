@@ -1,5 +1,5 @@
 const { spawn } = require('node:child_process');
-const { mkdir, mkdtemp, rm, rmdir, writeFile } = require('node:fs/promises');
+const { mkdtemp, rmdir } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -13,10 +13,9 @@ const codexTools = [
 ].join('\n');
 const calendarApp = 'apps.connector_6a99cb684648819088fe4d6a0e373614';
 const codexEfforts = new Set(['low', 'medium', 'high', 'max']);
-const geminiModel = 'gemini-4-hydrogen';
-const geminiLevels = new Set(['LOW', 'MEDIUM', 'HIGH']);
+const geminiLevels = new Set(['low', 'medium', 'high', 'xhigh']);
 const geminiTools = [
-  '用户要联网查找，或者要核实今天、最新等公开信息时，使用 Google 网页搜索。把支持答案的网页写成带 HTTPS 地址的 Markdown 链接。',
+  '用户要联网查找，或者要核实今天、最新等公开信息时，使用实时网页搜索。把支持答案的网页写成带 HTTPS 地址的 Markdown 链接。',
   '网页查询仅使用所需的公开搜索词。附件内容留在当前对话。',
 ].join('\n');
 
@@ -121,30 +120,12 @@ async function deepseek(messages, apiKey, emit, signal) {
 }
 
 async function gemini(messages, emit, signal, thinkingLevel = 'medium') {
-  const candidateLevel = String(thinkingLevel || 'medium').toUpperCase();
-  const level = geminiLevels.has(candidateLevel) ? candidateLevel : 'MEDIUM';
+  const candidateLevel = String(thinkingLevel || 'medium').toLowerCase();
+  const level = geminiLevels.has(candidateLevel) ? candidateLevel : 'medium';
+  const model = `gemini-4-hydrogen-${level}`;
   const directory = await mkdtemp(path.join(os.tmpdir(), 'prism-gemini-'));
   try {
     signal.throwIfAborted();
-    const configDir = path.join(directory, '.gemini');
-    await mkdir(configDir, { recursive: true });
-    await writeFile(path.join(configDir, 'settings.json'), JSON.stringify({
-      modelConfigs: {
-        overrides: [
-          {
-            match: { model: geminiModel },
-            modelConfig: {
-              generateContentConfig: {
-                thinkingConfig: { thinkingLevel: level },
-              },
-            },
-          },
-        ],
-      },
-      tools: {
-        core: ['google_web_search'],
-      },
-    }), 'utf8');
     const env = { ...process.env };
     delete env.DEEPSEEK_API_KEY;
     const clock = new Intl.DateTimeFormat('en-CA', { dateStyle: 'full', timeStyle: 'short' });
@@ -153,47 +134,58 @@ async function gemini(messages, emit, signal, thinkingLevel = 'medium') {
     const conversation = messages.map(({ role, content }) => `${role === 'assistant' ? '助手' : '用户'}：\n${content}`).join('\n\n');
     const prompt = `${instruction}\n${followUp}\n${geminiTools}\n本机当前时间为 ${now}（${timeZone}）。\n\n${conversation}`;
     return await new Promise((resolve, reject) => {
-      const child = spawn('gemini', [
-        '--model', geminiModel,
+      const child = spawn('agy', [
+        '--disable-slash-commands',
+        '--sandbox',
+        '--model', model,
         '--output-format', 'stream-json',
-      ], { cwd: directory, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        '--print', prompt,
+      ], { cwd: directory, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let answer = '';
+      let lastStep = null;
       let failure = '';
       let stderr = '';
       const abort = () => {
         try { if (child.pid) process.kill(-child.pid); } catch { /* Already exited. */ }
       };
       signal.addEventListener('abort', abort, { once: true });
-      child.stdin.on('error', () => {});
-      child.stdin.end(prompt);
       child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-5000); });
       readline.createInterface({ input: child.stdout }).on('line', line => {
-        let event;
-        try { event = JSON.parse(line); } catch { return; }
-        if (event.type === 'message' && event.role === 'assistant' && typeof event.content === 'string') {
-          answer = event.delta ? `${answer}${event.content}` : event.content;
-          emit(answer);
-        } else if (event.type === 'result' && !answer && typeof event.response === 'string' && event.response) {
-          answer = event.response;
-          emit(answer);
-        }
-        if (event.type === 'error' || (event.type === 'result' && event.status === 'error')) {
-          failure = event.error?.message || event.message || failure;
+        let packet;
+        try { packet = JSON.parse(line); } catch { return; }
+        if (packet.event === 'step_update') {
+          const update = packet.step_update;
+          if (update?.step_type === 'agent_response' && typeof update.text_delta === 'string' && update.text_delta) {
+            if (lastStep !== null && update.step_index !== lastStep && answer && !answer.endsWith('\n')) {
+              answer += '\n\n';
+            }
+            lastStep = update.step_index;
+            answer += update.text_delta;
+            emit(answer);
+          }
+        } else if (packet.event === 'result') {
+          const res = packet.result;
+          if (res?.status === 'ERROR' || res?.error) {
+            failure = res.error || failure;
+          } else if (typeof res?.response === 'string' && res.response.trim()) {
+            answer = res.response.trim();
+            emit(answer);
+          }
         }
       });
       child.on('error', error => {
-        if (error.code === 'ENOENT') reject(new Error('找不到 Gemini CLI。请先安装 @google/gemini-cli 并在终端运行 gemini 完成 Google 登录。'));
+        if (error.code === 'ENOENT') reject(new Error('找不到 Antigravity CLI（agy）。请运行 curl -fsSL https://antigravity.google/cli/install.sh | bash 安装并登录。'));
         else reject(error);
       });
       child.on('close', code => {
         signal.removeEventListener('abort', abort);
         if (signal.aborted) reject(signal.reason);
         else if (code !== 0 || !answer) reject(new Error((failure || stderr.trim().split('\n').at(-1) || 'Gemini 没有返回回复。').slice(0, 380)));
-        else resolve(answer);
+        else resolve(answer.trim());
       });
     });
   } finally {
-    await rm(directory, { recursive: true, force: true }).catch(() => {});
+    await rmdir(directory).catch(() => {});
   }
 }
 

@@ -27,7 +27,7 @@ let expanded = false;
 let ready = false;
 let showing = false;
 const codexEfforts = new Set(['low', 'medium', 'high', 'max']);
-const geminiLevels = new Set(['low', 'medium', 'high']);
+const geminiLevels = new Set(['low', 'medium', 'high', 'xhigh']);
 let prefs = { provider: 'codex', codexEffort: 'max', geminiThinking: 'medium', projects: [], agentDirs: {} };
 let prefsFile;
 let notesFile;
